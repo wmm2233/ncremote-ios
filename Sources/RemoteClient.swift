@@ -28,6 +28,8 @@ struct PlayerState: Decodable, Equatable {
         case song, artist, current, total, playing, connected, loading, volume, muted, lyrics
     }
 
+    init() {}
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         song = (try? c.decode(String.self, forKey: .song)) ?? ""
