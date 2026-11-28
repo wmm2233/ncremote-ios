@@ -53,3 +53,17 @@ jobs:
           name: NCRemote-unsigned-ipa
           path: NCRemote-unsigned.ipa
           retention-days: 30
+
+      - name: Publish ipa to dist branch
+        run: |
+          set -e
+          mkdir -p /tmp/dist && cd /tmp/dist
+          git init -q -b dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp "$GITHUB_WORKSPACE/NCRemote-unsigned.ipa" .
+          echo "commit $GITHUB_SHA" > BUILD_INFO.txt
+          echo "version 1.2 (3)" >> BUILD_INFO.txt
+          git add -A
+          git commit -qm "ipa: $GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" dist
