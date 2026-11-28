@@ -39,6 +39,10 @@ final class PlayerService: ObservableObject {
     @Published var lyrics: [LyricLine] = []
     @Published var status = "未连接"
     @Published var running = false
+    @Published var searchResults: [SearchItem] = []
+    @Published var searching = false
+    @Published var searchMessage: String = ""
+    @Published var lastQuery = ""
 
     let settings: AppSettings
     private var pollTask: Task<Void, Never>?
@@ -120,8 +124,13 @@ final class PlayerService: ObservableObject {
 
     private func apply(_ st: PlayerState) {
         let old = state
-        state = st
-        status = st.connected ? "已连接 · \(st.playing ? "播放中" : "已暂停")" : "电脑端未连上网易云"
+        if st != old {
+            state = st
+        }
+        let newStatus = st.connected ? "已连接 · \(st.playing ? "播放中" : "已暂停")" : "电脑端未连上网易云"
+        if newStatus != status {
+            status = newStatus
+        }
 
         let songKey = st.song + "|" + st.artist
         if songKey != lastSongKey {
@@ -222,6 +231,63 @@ final class PlayerService: ObservableObject {
 
     func toggleMute() {
         Task { await send("/api/mute") }
+    }
+
+    // MARK: - 搜索 / 歌单 / 喜欢
+
+    func runSearch(_ query: String) async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        lastQuery = q
+        searching = true
+        searchMessage = "正在电脑端搜索…"
+        defer { searching = false }
+        do {
+            let items = try await client.search(q)
+            searchResults = items
+            searchMessage = items.isEmpty ? "没有找到结果" : ""
+        } catch {
+            searchResults = []
+            searchMessage = "搜索失败：\(error.localizedDescription)"
+        }
+    }
+
+    func playSearchItem(_ item: SearchItem) {
+        Task {
+            status = "正在切歌…"
+            do {
+                try await client.playItem(item.i)
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                await refresh()
+            } catch {
+                status = "切歌失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func playPlaylist(_ key: String, title: String) {
+        Task {
+            status = "正在打开\(title)…"
+            do {
+                try await client.playPlaylist(key)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await refresh()
+            } catch {
+                status = "打开\(title)失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// 喜欢 / 取消喜欢，服务端返回真实状态
+    func toggleLike() {
+        Task {
+            do {
+                let liked = try await client.toggleLike()
+                state.liked = liked
+            } catch {
+                status = "操作喜欢失败：\(error.localizedDescription)"
+            }
+        }
     }
 
     private func send(_ path: String, body: [String: Any]? = nil) async {
