@@ -59,6 +59,16 @@ struct SearchItem: Decodable, Identifiable, Equatable {
     var stableID: Int { i }
 }
 
+/// 歌单里的一首歌
+struct TrackItem: Decodable, Identifiable, Equatable {
+    let i: Int
+    let title: String
+    let artist: String
+    let dur: String?
+
+    var id: Int { i }
+}
+
 struct LikeState: Decodable {
     let ok: Bool
     let liked: Bool
@@ -66,27 +76,77 @@ struct LikeState: Decodable {
     private enum CodingKeys: String, CodingKey { case ok, liked }
 }
 
+/// 播放模式：列表循环 / 单曲循环 / 随机播放
+enum PlayMode: String, CaseIterable, Decodable {
+    case order
+    case single
+    case shuffle
+
+    var label: String {
+        switch self {
+        case .order: return "列表循环"
+        case .single: return "单曲循环"
+        case .shuffle: return "随机播放"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .order: return "repeat"
+        case .single: return "repeat.1"
+        case .shuffle: return "shuffle"
+        }
+    }
+
+    var next: PlayMode {
+        switch self {
+        case .order: return .single
+        case .single: return .shuffle
+        case .shuffle: return .order
+        }
+    }
+
+    static func parse(_ raw: String?) -> PlayMode {
+        guard let raw else { return .order }
+        let lower = raw.lowercased()
+        if lower.contains("single") || lower.contains("单曲") || lower.contains("one") { return .single }
+        if lower.contains("shuffle") || lower.contains("random") || lower.contains("随机") { return .shuffle }
+        return .order
+    }
+}
+
+struct ModeState: Decodable {
+    let ok: Bool
+    let mode: String?
+}
+
 final class RemoteClient {
     var base: String
     var token: String
+    /// 增强服务（v12_bridge.py，默认同机 8001 端口），负责歌单曲目、播放模式、备用播放控制
+    var bridge: String?
 
-    init(base: String, token: String) {
+    init(base: String, token: String, bridge: String? = nil) {
         self.base = base
         self.token = token
+        self.bridge = bridge
     }
 
-    private func url(_ path: String) -> URL? {
-        let clean = base.trimmingCharacters(in: .whitespacesAndNewlines)
+    // MARK: - 请求组装
+
+    private func url(_ path: String, on overrideBase: String? = nil) -> URL? {
+        let clean = (overrideBase ?? base).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return nil }
         let joined = clean.hasSuffix("/") ? clean + String(path.dropFirst()) : clean + path
         return URL(string: joined)
     }
 
-    private func request(path: String, method: String = "GET", body: [String: Any]? = nil) -> URLRequest? {
-        guard let url = url(path) else { return nil }
+    private func request(path: String, method: String = "GET", body: [String: Any]? = nil,
+                         on overrideBase: String? = nil, timeout: Double = 6) -> URLRequest? {
+        guard let url = url(path, on: overrideBase) else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 6
+        req.timeoutInterval = timeout
         req.setValue(token, forHTTPHeaderField: "X-Auth-Token")
         if let body {
             req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
@@ -95,20 +155,33 @@ final class RemoteClient {
         return req
     }
 
+    private func data(for req: URLRequest) async throws -> Data {
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw RemoteError.badResponse((resp as? HTTPURLResponse)?.statusCode ?? -1)
+        }
+        return data
+    }
+
     func fetchState() async throws -> PlayerState {
         guard let req = request(path: "/api/state") else { throw RemoteError.badURL }
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse else { throw RemoteError.badResponse(-1) }
-        guard http.statusCode == 200 else { throw RemoteError.badResponse(http.statusCode) }
+        let data = try await data(for: req)
         return try JSONDecoder().decode(PlayerState.self, from: data)
     }
 
     func send(_ path: String, body: [String: Any]? = nil) async throws {
         guard let req = request(path: path, method: "POST", body: body ?? [:]) else { throw RemoteError.badURL }
-        let (_, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw RemoteError.badResponse((resp as? HTTPURLResponse)?.statusCode ?? -1)
+        _ = try await data(for: req)
+    }
+
+    /// 优先走增强服务，失败则回落主服务
+    private func sendPreferBridge(_ path: String, body: [String: Any]? = nil) async throws {
+        if let bridge, !bridge.isEmpty,
+           let req = request(path: path, method: "POST", body: body ?? [:], on: bridge, timeout: 15),
+           (try? await data(for: req)) != nil {
+            return
         }
+        try await send(path, body: body)
     }
 
     // MARK: - 搜索 / 歌单 / 喜欢
@@ -116,14 +189,10 @@ final class RemoteClient {
     /// 在电脑端客户端里搜索，返回单曲列表
     func search(_ query: String) async throws -> [SearchItem] {
         let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        guard let url = url("/api/search?q=\(q)"), !query.isEmpty else { throw RemoteError.badURL }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 20
-        req.setValue(token, forHTTPHeaderField: "X-Auth-Token")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-            throw RemoteError.badResponse((resp as? HTTPURLResponse)?.statusCode ?? -1)
+        guard let req = request(path: "/api/search?q=\(q)", timeout: 20), !query.isEmpty else {
+            throw RemoteError.badURL
         }
+        let data = try await data(for: req)
         struct Wrapper: Decodable {
             let ok: Bool
             let items: [SearchItem]?
@@ -147,10 +216,65 @@ final class RemoteClient {
     /// 切换当前歌曲的“喜欢”，返回切换后的状态
     func toggleLike() async throws -> Bool {
         guard let req = request(path: "/api/like", method: "POST", body: [:]) else { throw RemoteError.badURL }
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-            throw RemoteError.badResponse((resp as? HTTPURLResponse)?.statusCode ?? -1)
-        }
+        let data = try await data(for: req)
         return (try? JSONDecoder().decode(LikeState.self, from: data))?.liked ?? false
+    }
+
+    // MARK: - v1.2 新增：歌单曲目 / 点单首播放 / 播放模式
+
+    /// 读取歌单曲目列表（增强服务提供；主服务若也实现了则直接可用）
+    func fetchTracks(key: String) async throws -> [TrackItem] {
+        let k = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
+        if let bridge, !bridge.isEmpty,
+           let req = request(path: "/api/playlist/tracks?key=\(k)", on: bridge, timeout: 25),
+           let data = try? await data(for: req) {
+            return try decodeTracks(data)
+        }
+        guard let req = request(path: "/api/playlist/tracks?key=\(k)", timeout: 25) else {
+            throw RemoteError.badURL
+        }
+        return try decodeTracks(try await data(for: req))
+    }
+
+    private func decodeTracks(_ data: Data) throws -> [TrackItem] {
+        struct Wrapper: Decodable {
+            let ok: Bool
+            let items: [TrackItem]?
+            let error: String?
+        }
+        let w = try JSONDecoder().decode(Wrapper.self, from: data)
+        if !w.ok { throw RemoteError.badResponse(-2) }
+        return w.items ?? []
+    }
+
+    /// 播放歌单里第 index 首（单独点播）
+    func playTrack(key: String, index: Int) async throws {
+        try await sendPreferBridge("/api/play", body: ["key": key, "i": index])
+    }
+
+    /// 读取当前播放模式
+    func fetchMode() async throws -> PlayMode {
+        var req: URLRequest?
+        if let bridge, !bridge.isEmpty { req = request(path: "/api/mode", on: bridge, timeout: 10) }
+        if req == nil { req = request(path: "/api/mode") }
+        guard let req else { throw RemoteError.badURL }
+        let data = try await data(for: req)
+        return PlayMode.parse((try? JSONDecoder().decode(ModeState.self, from: data))?.mode)
+    }
+
+    /// 设置播放模式，返回电脑端实际生效的模式
+    @discardableResult
+    func setMode(_ mode: PlayMode) async throws -> PlayMode {
+        try await sendPreferBridge("/api/mode", body: ["mode": mode.rawValue])
+        return (try? await fetchMode()) ?? mode
+    }
+
+    /// 备用播放/暂停：直接点客户端播放条上的按钮，不受搜索框焦点影响
+    func forcePlayPause() async throws {
+        guard let bridge, !bridge.isEmpty,
+              let req = request(path: "/api/playpause", method: "POST", body: [:], on: bridge, timeout: 10) else {
+            throw RemoteError.badURL
+        }
+        _ = try await data(for: req)
     }
 }

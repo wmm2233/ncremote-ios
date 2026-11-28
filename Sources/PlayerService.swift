@@ -44,6 +44,15 @@ final class PlayerService: ObservableObject {
     @Published var searchMessage: String = ""
     @Published var lastQuery = ""
 
+    // v1.2：歌单曲目 / 播放模式 / 播放键兜底
+    @Published var tracks: [TrackItem] = []
+    @Published var tracksTitle: String = ""
+    @Published var tracksKey: String = ""
+    @Published var tracksLoading = false
+    @Published var tracksMessage: String = ""
+    @Published var mode: PlayMode = .order
+    @Published var transportPending = false
+
     let settings: AppSettings
     private var pollTask: Task<Void, Never>?
     private var silentPlayer: AVAudioPlayer?
@@ -57,7 +66,16 @@ final class PlayerService: ObservableObject {
     }
 
     private var client: RemoteClient {
-        RemoteClient(base: settings.base, token: settings.token)
+        RemoteClient(base: settings.base, token: settings.token,
+                     bridge: Self.bridgeAddress(for: settings.base))
+    }
+
+    /// 增强服务地址：与主服务同一台电脑的 8001 端口
+    static func bridgeAddress(for base: String) -> String? {
+        guard var comps = URLComponents(string: base.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = comps.host, !host.isEmpty else { return nil }
+        comps.port = 8001
+        return comps.url?.absoluteString
     }
 
     // MARK: - 生命周期
@@ -171,7 +189,7 @@ final class PlayerService: ObservableObject {
         center.togglePlayPauseCommand.isEnabled = true
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self else { return .commandFailed }
-            Task { @MainActor in await self.send("/api/playpause") }
+            Task { @MainActor in await self.performToggle() }
             return .success
         }
 
@@ -179,7 +197,7 @@ final class PlayerService: ObservableObject {
         center.playCommand.addTarget { [weak self] _ in
             guard let self else { return .commandFailed }
             Task { @MainActor in
-                if !self.state.playing { await self.send("/api/playpause") }
+                if !self.state.playing { await self.performToggle() }
             }
             return .success
         }
@@ -188,7 +206,7 @@ final class PlayerService: ObservableObject {
         center.pauseCommand.addTarget { [weak self] _ in
             guard let self else { return .commandFailed }
             Task { @MainActor in
-                if self.state.playing { await self.send("/api/playpause") }
+                if self.state.playing { await self.performToggle() }
             }
             return .success
         }
@@ -215,9 +233,52 @@ final class PlayerService: ObservableObject {
         }
     }
 
-    func togglePlay() { Task { await send("/api/playpause") } }
-    func next() { Task { await send("/api/next") } }
-    func previous() { Task { await send("/api/prev") } }
+    func togglePlay() { Task { await performToggle() } }
+
+    /// 播放/暂停：先走主服务，1 秒内没生效就用增强服务直接点客户端播放按钮兜底。
+    /// （搜索框等输入控件抢走焦点时，空格键会被吞掉，这是 v1.1 播放键失灵的原因）
+    func performToggle() async {
+        guard !transportPending else { return }
+        transportPending = true
+        defer { transportPending = false }
+
+        let expected = !state.playing
+        status = "已发送播放指令…"
+        await send("/api/playpause")
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        await refresh()
+
+        if state.playing != expected {
+            do {
+                try await client.forcePlayPause()
+                status = "正在用备用通道重发…"
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                await refresh()
+            } catch {
+                // 增强服务没起来，保持原状态
+            }
+        }
+
+        if state.playing != expected {
+            status = "电脑端没响应播放键：请在电脑上启动 v12_bridge.py（增强服务）"
+        }
+    }
+
+    func next() {
+        Task {
+            await send("/api/next")
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            await refresh()
+        }
+    }
+
+    func previous() {
+        Task {
+            await send("/api/prev")
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            await refresh()
+        }
+    }
 
     func seek(to seconds: Double) async {
         await send("/api/seek", body: ["sec": max(0, seconds)])
@@ -275,6 +336,72 @@ final class PlayerService: ObservableObject {
             } catch {
                 status = "打开\(title)失败：\(error.localizedDescription)"
             }
+        }
+    }
+
+    // MARK: - 歌单曲目 / 播放模式
+
+    /// 读取歌单曲目列表（打开歌单详情页时调用）
+    func loadTracks(key: String, title: String) async {
+        tracksKey = key
+        tracksTitle = title
+        tracksLoading = true
+        tracksMessage = "正在读取歌单…"
+        do {
+            let items = try await client.fetchTracks(key: key)
+            tracks = items
+            tracksMessage = items.isEmpty ? "没读到曲目：请在电脑上启动 v12_bridge.py" : ""
+        } catch {
+            tracks = []
+            tracksMessage = "读取歌单失败：\(error.localizedDescription)"
+        }
+        tracksLoading = false
+    }
+
+    /// 点歌单里某一首，单独播放
+    func playTrack(_ item: TrackItem) {
+        Task {
+            status = "正在播放《\(item.title)》…"
+            do {
+                try await client.playTrack(key: tracksKey, index: item.i)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                await refresh()
+            } catch {
+                status = "点播失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// 播放整张歌单（从第一首开始）
+    func playWholePlaylist(key: String, title: String) {
+        playPlaylist(key, title: title)
+    }
+
+    func refreshMode() {
+        Task {
+            if let m = try? await client.fetchMode() { mode = m }
+        }
+    }
+
+    /// 切到下一个播放模式：列表循环 → 单曲循环 → 随机播放
+    func cycleMode() {
+        let target = mode.next
+        mode = target
+        Task {
+            do {
+                let actual = try await client.setMode(target)
+                mode = actual
+                status = "播放模式：\(actual.label)"
+            } catch {
+                status = "切换播放模式失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func setMode(_ target: PlayMode) {
+        mode = target
+        Task {
+            if let actual = try? await client.setMode(target) { mode = actual }
         }
     }
 

@@ -2,19 +2,38 @@ import SwiftUI
 import UIKit
 
 enum RemoteTab: String, CaseIterable, Identifiable {
-    case player = "播放"
-    case discover = "发现"
+    case home = "主页"
+    case discover = "新发现"
+    case library = "资料库"
     case search = "搜索"
 
     var id: String { rawValue }
 
     var icon: String {
         switch self {
-        case .player: return "play.circle"
+        case .home: return "play.square"
         case .discover: return "sparkles"
+        case .library: return "square.stack"
         case .search: return "magnifyingglass"
         }
     }
+
+    var selectedIcon: String {
+        switch self {
+        case .home: return "play.square.fill"
+        case .discover: return "sparkles"
+        case .library: return "square.stack.fill"
+        case .search: return "magnifyingglass"
+        }
+    }
+}
+
+/// 歌单路由，用来驱动详情页
+struct PlaylistRoute: Identifiable, Hashable {
+    let key: String
+    let title: String
+    let subtitle: String
+    var id: String { key }
 }
 
 struct ContentView: View {
@@ -23,107 +42,92 @@ struct ContentView: View {
 
     @State private var showSettings = false
     @State private var dragValue: Double?
-    @State private var tab: RemoteTab = .player
+    @State private var tab: RemoteTab = .home
+    @State private var route: PlaylistRoute?
+    @State private var searchText = ""
     @State private var heartPulse = false
 
     private var st: PlayerState { service.state }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                AuroraBackground(playing: st.playing)
-                ScrollView {
-                    VStack(spacing: 18) {
-                        tabBar
-                        Group {
-                            switch tab {
-                            case .player:
-                                playerPage
-                            case .discover:
-                                discoverPage
-                            case .search:
-                                searchPage
-                            }
-                        }
-                        .transition(.asymmetric(
-                            insertion: .opacity.combined(with: .move(edge: .trailing)),
-                            removal: .opacity
-                        ))
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 28)
-                }
-                .scrollIndicators(.hidden)
-            }
-            .navigationTitle("网易云遥控")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
+        ZStack(alignment: .bottom) {
+            Color.black.ignoresSafeArea()
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    switch tab {
+                    case .home: homePage
+                    case .discover: discoverPage
+                    case .library: libraryPage
+                    case .search: searchPage
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 132)
             }
-            .sheet(isPresented: $showSettings) {
-                SettingsView(settings: settings, service: service)
+            .scrollIndicators(.hidden)
+            .animation(.easeInOut(duration: 0.22), value: tab)
+
+            VStack(spacing: 8) {
+                MiniPlayerBar(service: service) {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = .home }
+                }
+                AMTabBar(tab: $tab)
             }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 4)
         }
+        .background(Color.black)
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showSettings) {
+            SettingsView(settings: settings, service: service)
+        }
+        .sheet(item: $route) { r in
+            PlaylistSheet(service: service,
+                          key: r.key,
+                          title: r.title,
+                          subtitle: r.subtitle,
+                          accent: r.key == "liked"
+                            ? [Color(red: 0.96, green: 0.20, blue: 0.44), Color(red: 0.62, green: 0.16, blue: 0.86)]
+                            : [Color(red: 1.0, green: 0.42, blue: 0.34), Color(red: 0.93, green: 0.15, blue: 0.30)])
+        }
         .task {
             if settings.base.isEmpty || settings.token.isEmpty {
                 showSettings = true
             } else {
                 service.start()
+                service.refreshMode()
             }
         }
     }
 
-    // MARK: - 顶部页签
+    // MARK: - 主页（正在播放）
 
-    private var tabBar: some View {
-        HStack(spacing: 4) {
-            ForEach(RemoteTab.allCases) { item in
-                let selected = tab == item
-                Button {
-                    let generator = UIImpactFeedbackGenerator(style: .soft)
-                    generator.impactOccurred()
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
-                        tab = item
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: item.icon)
-                            .font(.caption.weight(.semibold))
-                        Text(item.rawValue)
-                            .font(.subheadline.weight(selected ? .semibold : .regular))
-                    }
-                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.55))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background {
-                        if selected {
-                            Capsule()
-                                .fill(Color.white.opacity(0.16))
-                                .matchedGeometryEffect(id: "tabpilot", in: tabNS)
-                        }
-                    }
+    private var homePage: some View {
+        VStack(spacing: 20) {
+            LargeTitle(text: "正在播放", trailing: AnyView(settingsButton))
+
+            VStack(spacing: 16) {
+                CoverArt(seed: st.song.isEmpty ? "未播放" : st.song,
+                         size: 248, symbol: "music.note", cornerRadius: 12)
+                    .shadow(color: .black.opacity(0.55), radius: 24, y: 14)
+                    .scaleEffect(st.playing ? 1.0 : 0.94)
+                    .animation(.spring(response: 0.5, dampingFraction: 0.8), value: st.playing)
+
+                VStack(spacing: 4) {
+                    Text(st.song.isEmpty ? "等待音乐播放…" : st.song)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                    Text(st.artist.isEmpty ? " " : st.artist)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.amAccent)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
             }
-        }
-        .padding(4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
-    }
+            .frame(maxWidth: .infinity)
 
-    @Namespace private var tabNS
-
-    // MARK: - 播放页
-
-    private var playerPage: some View {
-        VStack(spacing: 18) {
-            nowPlayingCard
             progressBlock
             transportBlock
             volumeBlock
@@ -131,65 +135,21 @@ struct ContentView: View {
         }
     }
 
-    private var nowPlayingCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(st.song.isEmpty ? "等待音乐播放…" : st.song)
-                        .font(.title2.weight(.semibold))
-                        .lineLimit(2)
-                        .contentTransition(.opacity)
-                    Text(st.artist.isEmpty ? " " : st.artist)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.65))
-                        .contentTransition(.opacity)
-                }
-                Spacer(minLength: 0)
-                likeButton
-            }
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(st.connected ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                    .scaleEffect(st.playing ? 1.0 : 0.75)
-                    .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: st.playing)
-                Text(service.status)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard()
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: st.song)
-    }
-
-    private var likeButton: some View {
+    private var settingsButton: some View {
         Button {
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
-                heartPulse = true
-            }
-            service.toggleLike()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { heartPulse = false }
-            }
+            showSettings = true
         } label: {
-            Image(systemName: st.liked ? "heart.fill" : "heart")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(st.liked ? Color(red: 1.0, green: 0.36, blue: 0.45) : Color.white.opacity(0.55))
-                .scaleEffect(heartPulse ? 1.25 : 1.0)
-                .symbolEffect(.bounce, value: st.liked)
-                .frame(width: 42, height: 42)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8))
+            Image(systemName: "gearshape")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.amAccent)
+                .frame(width: 38, height: 38)
+                .background(Color.white.opacity(0.08), in: Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(st.liked ? "取消喜欢" : "喜欢")
     }
 
     private var progressBlock: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 2) {
             Slider(
                 value: Binding(
                     get: { dragValue ?? st.current },
@@ -202,71 +162,110 @@ struct ContentView: View {
                     Task { await service.seek(to: value) }
                 }
             )
-            .tint(Color(red: 1.0, green: 0.36, blue: 0.45))
+            .tint(Color.amAccent)
+
             HStack {
                 Text(formatTime(dragValue ?? st.current))
                 Spacer()
-                Text(formatTime(st.total))
+                Text("-" + formatTime(max(0, st.total - (dragValue ?? st.current))))
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.55))
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.45))
         }
-        .glassCard(padding: 14)
     }
 
     private var transportBlock: some View {
-        HStack(spacing: 34) {
+        HStack(spacing: 26) {
+            Button {
+                service.cycleMode()
+            } label: {
+                Image(systemName: service.mode.icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.amAccent)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(service.mode.label)
+
             Button { service.previous() } label: {
                 Image(systemName: "backward.fill")
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 54, height: 54)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            Button { service.togglePlay() } label: {
-                Image(systemName: st.playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: 25, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 84, height: 84)
-                    .background(
-                        LinearGradient(colors: [Color(red: 1.0, green: 0.40, blue: 0.48),
-                                                Color(red: 0.62, green: 0.30, blue: 0.92)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: Circle()
-                    )
-                    .shadow(color: Color(red: 0.9, green: 0.3, blue: 0.6).opacity(0.45), radius: 18, y: 8)
-                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 50, height: 50)
             }
+            .buttonStyle(.plain)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                service.togglePlay()
+            } label: {
+                Group {
+                    if service.transportPending {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: st.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(.white)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                }
+                .frame(width: 76, height: 76)
+                .background(Color.white.opacity(0.10), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+
             Button { service.next() } label: {
                 Image(systemName: "forward.fill")
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 54, height: 54)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .font(.system(size: 25, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 50, height: 50)
             }
+            .buttonStyle(.plain)
+
+            Button {
+                heartPulse = true
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                service.toggleLike()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { heartPulse = false }
+            } label: {
+                Image(systemName: st.liked ? "heart.fill" : "heart")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(st.liked ? Color.amAccent : Color.white.opacity(0.7))
+                    .scaleEffect(heartPulse ? 1.2 : 1.0)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(st.liked ? "取消喜欢" : "喜欢")
         }
-        .buttonStyle(.plain)
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: st.playing)
+        .frame(maxWidth: .infinity)
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: st.playing)
+        .padding(.bottom, 16)
+        .overlay(alignment: .bottom) {
+            Text(service.mode.label)
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.42))
+        }
     }
 
     private var volumeBlock: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button { service.toggleMute() } label: {
                 Image(systemName: st.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .foregroundStyle(.white.opacity(0.7))
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.6))
             }
             .buttonStyle(.plain)
             Slider(
                 value: Binding(get: { st.volume }, set: { service.setVolume($0) }),
                 in: 0...100
             )
-            .tint(.white.opacity(0.7))
+            .tint(.white.opacity(0.6))
             Text("\(Int(st.volume))")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.55))
-                .frame(width: 28, alignment: .trailing)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.white.opacity(0.45))
+                .frame(width: 26, alignment: .trailing)
         }
-        .glassCard(padding: 14)
     }
 
     private var lyricsBlock: some View {
@@ -275,34 +274,33 @@ struct ContentView: View {
             HStack {
                 Text("歌词")
                     .font(.headline)
+                    .foregroundStyle(.white)
                 Spacer()
                 if st.loading { ProgressView().controlSize(.mini) }
             }
             if service.lyrics.isEmpty {
                 Text(st.loading ? "歌词加载中…" : "暂无歌词")
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(.white.opacity(0.45))
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
+                        LazyVStack(alignment: .leading, spacing: 14) {
                             ForEach(Array(service.lyrics.enumerated()), id: \.offset) { i, line in
                                 Text(line.text)
-                                    .font(.callout)
+                                    .font(.system(size: i == index ? 17 : 15, weight: i == index ? .semibold : .regular))
                                     .foregroundStyle(i == index ? Color.white : Color.white.opacity(0.42))
-                                    .fontWeight(i == index ? .semibold : .regular)
-                                    .scaleEffect(i == index ? 1.04 : 1.0, anchor: .leading)
-                                    .animation(.spring(response: 0.35, dampingFraction: 0.8), value: index)
+                                    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: index)
                                     .id(i)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .scrollIndicators(.hidden)
-                    .frame(height: 220)
+                    .frame(height: 190)
                     .onChange(of: index) { _, newValue in
                         guard let newValue else { return }
-                        withAnimation(.easeInOut(duration: 0.3)) {
+                        withAnimation(.easeInOut(duration: 0.28)) {
                             proxy.scrollTo(newValue, anchor: .center)
                         }
                     }
@@ -310,112 +308,206 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard()
+        .padding(16)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    // MARK: - 发现页
+    // MARK: - 新发现
 
     private var discoverPage: some View {
-        VStack(spacing: 14) {
-            playlistCard(
+        VStack(alignment: .leading, spacing: 16) {
+            LargeTitle(text: "新发现", trailing: AnyView(settingsButton))
+
+            bigCard(
                 title: "每日推荐",
-                subtitle: "每天 6 点更新，按你的口味挑 30 首",
+                subtitle: "每天 6 点更新 · 按你的口味挑 30 首",
                 icon: "calendar",
-                tint: LinearGradient(colors: [Color(red: 0.98, green: 0.44, blue: 0.42),
-                                              Color(red: 0.86, green: 0.26, blue: 0.52)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing),
-                action: { service.playPlaylist("daily", title: "每日推荐") }
+                colors: [Color(red: 1.0, green: 0.42, blue: 0.34), Color(red: 0.93, green: 0.15, blue: 0.30)],
+                route: PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首")
             )
-            playlistCard(
+            bigCard(
                 title: "我喜欢的音乐",
-                subtitle: "红心歌单，一键从第一首开始播",
+                subtitle: "红心歌单 · 想听的都在这",
                 icon: "heart.fill",
-                tint: LinearGradient(colors: [Color(red: 0.62, green: 0.36, blue: 0.96),
-                                              Color(red: 0.36, green: 0.30, blue: 0.86)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing),
-                action: { service.playPlaylist("liked", title: "我喜欢的音乐") }
+                colors: [Color(red: 0.96, green: 0.20, blue: 0.44), Color(red: 0.62, green: 0.16, blue: 0.86)],
+                route: PlaylistRoute(key: "liked", title: "我喜欢的音乐", subtitle: "你的红心收藏")
             )
-            Text("点一下就会让电脑端的网易云开始播放对应的歌单。")
+
+            Text("点开卡片可以看完整曲目、单首点播。")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.45))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
+                .foregroundStyle(.white.opacity(0.4))
         }
     }
 
-    private func playlistCard(title: String, subtitle: String, icon: String,
-                              tint: LinearGradient, action: @escaping () -> Void) -> some View {
+    private func bigCard(title: String, subtitle: String, icon: String,
+                         colors: [Color], route: PlaylistRoute) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            action()
+            self.route = route
         } label: {
             HStack(spacing: 16) {
-                Image(systemName: icon)
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 62, height: 62)
-                    .background(tint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .shadow(color: .black.opacity(0.22), radius: 10, y: 5)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 78, height: 78)
+                    .overlay(
+                        Image(systemName: icon)
+                            .font(.system(size: 30, weight: .semibold))
+                            .foregroundStyle(.white)
+                    )
+                    .shadow(color: (colors.first ?? .clear).opacity(0.35), radius: 12, y: 6)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.headline)
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(.white)
                     Text(subtitle)
                         .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(0.55))
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "play.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.white.opacity(0.8))
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.35))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(ScaleButtonStyle())
-        .glassCard()
     }
 
-    // MARK: - 搜索页
+    // MARK: - 资料库
+
+    private var libraryPage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            LargeTitle(text: "资料库", trailing: AnyView(settingsButton))
+
+            HStack(spacing: 16) {
+                libraryTile(title: "每日推荐", subtitle: "30 首", symbol: "calendar", seed: "daily",
+                            route: PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首"))
+                libraryTile(title: "我喜欢的音乐", subtitle: "红心", symbol: "heart.fill", seed: "liked",
+                            route: PlaylistRoute(key: "liked", title: "我喜欢的音乐", subtitle: "你的红心收藏"))
+            }
+
+            VStack(spacing: 0) {
+                rowCell(icon: "music.note.list", title: "播放列表", trailing: "2 个") {
+                    route = PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首")
+                }
+                Divider().overlay(Color.white.opacity(0.10))
+                rowCell(icon: "magnifyingglass", title: "搜索全部", trailing: nil) {
+                    withAnimation { tab = .search }
+                }
+                Divider().overlay(Color.white.opacity(0.10))
+                rowCell(icon: "info.circle", title: "连接状态", trailing: service.status, action: nil)
+            }
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            Text("最近播放")
+                .font(.headline)
+                .foregroundStyle(.white)
+            libraryTile(title: st.song.isEmpty ? "未在播放" : st.song,
+                        subtitle: st.artist.isEmpty ? "—" : st.artist,
+                        symbol: "music.note",
+                        seed: st.song.isEmpty ? "空" : st.song,
+                        route: nil)
+        }
+    }
+
+    private func rowCell(icon: String, title: String, trailing: String?, action: (() -> Void)?) -> some View {
+        Button {
+            action?()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.amAccent)
+                    .frame(width: 22)
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                Spacer(minLength: 0)
+                if let trailing {
+                    Text(trailing)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.45))
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.28))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowHighlightStyle())
+        .disabled(action == nil)
+    }
+
+    private func libraryTile(title: String, subtitle: String, symbol: String, seed: String, route: PlaylistRoute?) -> some View {
+        Button {
+            if let route {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                self.route = route
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                CoverArt(seed: seed, size: 160, symbol: symbol)
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineLimit(1)
+            }
+            .frame(width: 160, alignment: .leading)
+        }
+        .buttonStyle(ScaleButtonStyle())
+    }
+
+    // MARK: - 搜索
 
     private var searchPage: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
+            LargeTitle(text: "搜索")
+
+            HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.5))
-                TextField("搜索歌曲、歌手", text: $searchText)
+                TextField("歌曲、歌手", text: $searchText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
                     .onSubmit { runSearch() }
+                    .foregroundStyle(.white)
                 if !searchText.isEmpty {
                     Button {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { searchText = "" }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(.white.opacity(0.35))
                     }
                     .buttonStyle(.plain)
                 }
-                Button("搜索") { runSearch() }
-                    .font(.subheadline.weight(.semibold))
-                    .disabled(service.searching || searchText.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .glassCard(padding: 14)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
 
             if service.searching {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(service.searchMessage.isEmpty ? "搜索中…" : service.searchMessage)
                         .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(0.55))
                     Spacer()
                 }
-                .padding(.horizontal, 6)
             } else if !service.searchMessage.isEmpty {
                 Text(service.searchMessage)
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
+                    .foregroundStyle(.white.opacity(0.5))
             }
 
             if !service.searchResults.isEmpty {
@@ -426,13 +518,11 @@ struct ContentView: View {
                             service.playSearchItem(item)
                         } label: {
                             HStack(spacing: 12) {
-                                Text("\(item.i + 1)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.white.opacity(0.35))
-                                    .frame(width: 22)
+                                CoverArt(seed: item.title, size: 42, symbol: "music.note", cornerRadius: 6)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.title.isEmpty ? "未知歌曲" : item.title)
                                         .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
                                         .lineLimit(1)
                                     HStack(spacing: 6) {
                                         Text(item.artist)
@@ -442,32 +532,30 @@ struct ContentView: View {
                                                 .font(.system(size: 9, weight: .bold))
                                                 .padding(.horizontal, 4)
                                                 .padding(.vertical, 1)
-                                                .background(Color.orange.opacity(0.85), in: Capsule())
+                                                .background(Color.amAccent.opacity(0.8), in: Capsule())
                                         }
                                     }
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.5))
+                                    .foregroundStyle(.white.opacity(0.45))
                                 }
                                 Spacer(minLength: 0)
                                 Image(systemName: "play.fill")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.45))
+                                    .foregroundStyle(.white.opacity(0.4))
                             }
-                            .padding(.vertical, 11)
-                            .padding(.horizontal, 4)
+                            .padding(.vertical, 9)
+                            .padding(.horizontal, 6)
                         }
                         .buttonStyle(RowHighlightStyle())
                         if item.i != (service.searchResults.last?.i ?? -1) {
-                            Divider().overlay(Color.white.opacity(0.08)).padding(.leading, 34)
+                            Divider().overlay(Color.white.opacity(0.08)).padding(.leading, 56)
                         }
                     }
                 }
-                .glassCard(padding: 8)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
     }
-
-    @State private var searchText = ""
 
     private func runSearch() {
         let q = searchText.trimmingCharacters(in: .whitespaces)
@@ -488,7 +576,7 @@ struct ContentView: View {
 struct ScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.965 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.spring(response: 0.28, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
@@ -497,8 +585,8 @@ struct RowHighlightStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(configuration.isPressed ? 0.10 : 0.0))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.08 : 0.0))
             )
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
@@ -543,6 +631,7 @@ struct SettingsView: View {
                         settings.base = baseField.trimmingCharacters(in: .whitespacesAndNewlines)
                         settings.token = tokenField.trimmingCharacters(in: .whitespacesAndNewlines)
                         service.start()
+                        service.refreshMode()
                         dismiss()
                     }
                     Button("断开 / 停止后台媒体控制", role: .destructive) {
@@ -550,8 +639,8 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("说明") {
-                    Text("电脑端先运行「启动遥控.bat」，然后把这个地址填进来。搜索、每日推荐、我喜欢的音乐都通过电脑端客户端完成，所以电脑上要开着网易云。锁屏与灵动岛的控制需要 App 保持后台音频在播，不要上滑杀掉。")
+                Section("版本 1.2 · 潇龙·听") {
+                    Text("电脑端建议同时运行 server.py 和 v12_bridge.py（增强服务，8001 端口）。增强服务负责歌单曲目、单曲循环/随机切换，并在播放键被输入框抢走焦点时兜底。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
