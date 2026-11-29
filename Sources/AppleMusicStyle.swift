@@ -143,6 +143,7 @@ struct MiniPlayerBar: View {
         .padding(.trailing, 14)
         .padding(.vertical, 7)
         .glassCapsule()
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -189,6 +190,7 @@ struct AMTabBar: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .glassCapsule()
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
