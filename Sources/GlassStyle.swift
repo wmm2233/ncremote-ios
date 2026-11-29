@@ -136,6 +136,28 @@ extension View {
         #endif
     }
 
+    /// 圆形图标按钮：官方可交互液态玻璃 + 长按时的高光描边
+    @ViewBuilder
+    func glassIconButton(size: CGFloat) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self
+                .frame(width: size, height: size)
+                .glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            self
+                .frame(width: size, height: size)
+                .background(Color.white.opacity(0.08), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+        }
+        #else
+        self
+            .frame(width: size, height: size)
+            .background(Color.white.opacity(0.08), in: Circle())
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+        #endif
+    }
+
     /// 给设置页里的小圆按钮用：与内容分离的一层可交互玻璃
     @ViewBuilder
     func glassControlBackground(cornerRadius: CGFloat = 12) -> some View {
@@ -211,5 +233,24 @@ struct GlassGroup<Content: View>: View {
 extension View {
     func glassGroup(spacing: CGFloat = 10) -> some View {
         GlassGroup(spacing: spacing) { self }
+    }
+}
+
+/// 长按/按住按钮时的液态玻璃高光：按得越久，外圈高光越明显
+struct LiquidPressStyle: ButtonStyle {
+    var scale: CGFloat = 0.92
+    var glow: Bool = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .overlay {
+                if glow {
+                    Circle()
+                        .strokeBorder(Color.white.opacity(configuration.isPressed ? 0.30 : 0), lineWidth: 1.2)
+                        .scaleEffect(configuration.isPressed ? 1.03 : 1)
+                }
+            }
+            .animation(.spring(response: 0.30, dampingFraction: 0.62), value: configuration.isPressed)
     }
 }

@@ -60,6 +60,7 @@ struct SearchItem: Decodable, Identifiable, Equatable {
     let artist: String
     let dur: String?
     let vip: Bool?
+    let cover: String?
 
     var stableID: Int { i }
 }
@@ -70,6 +71,7 @@ struct TrackItem: Decodable, Identifiable, Equatable {
     let title: String
     let artist: String
     let dur: String?
+    let cover: String?
 
     var id: Int { i }
 }

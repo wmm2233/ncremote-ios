@@ -124,16 +124,19 @@ struct PlaylistSheet: View {
                         service.playTrack(item)
                     } label: {
                         HStack(spacing: 12) {
-                            Group {
+                            ZStack {
+                                CoverImage(url: item.cover ?? "",
+                                           seed: item.title.isEmpty ? "空" : item.title,
+                                           size: 40,
+                                           symbol: "music.note",
+                                           cornerRadius: 6)
                                 if isCurrent && st.playing {
-                                    PlayingBars(color: accent.first ?? .white)
-                                } else {
-                                    Text("\(item.i + 1)")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.white.opacity(0.35))
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color.black.opacity(0.42))
+                                    PlayingBars(color: .white)
                                 }
                             }
-                            .frame(width: 22)
+                            .frame(width: 40, height: 40)
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.title.isEmpty ? "未知歌曲" : item.title)
@@ -160,7 +163,7 @@ struct PlaylistSheet: View {
                     }
                     .buttonStyle(RowHighlightStyle())
                     if item.i != (service.tracks.last?.i ?? -1) {
-                        Divider().overlay(Color.white.opacity(0.07)).padding(.leading, 34)
+                        Divider().overlay(Color.white.opacity(0.07)).padding(.leading, 58)
                     }
                 }
             }

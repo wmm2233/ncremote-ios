@@ -140,30 +140,48 @@ struct MiniPlayerBar: View {
 /// 底部页签栏
 struct AMTabBar: View {
     @Binding var tab: RemoteTab
+    @Namespace private var tabNS
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(RemoteTab.allCases) { item in
                 Button {
                     Haptics.tap()
-                    tab = item          // 不加动画：整页重建 + 动画叠加就是你说的“点了半天才切”
+                    tab = item          // 不加页面动画：整页重建 + 动画叠加就是“点了半天才切”
                 } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab == item ? item.selectedIcon : item.icon)
+                    ZStack {
+                        if tab == item {
+                            Capsule()
+                                .fill(Color.white.opacity(0.10))
+                                .matchedGeometryEffect(id: "tabSelection", in: tabNS)
+                        }
+
+                        VStack(spacing: 3) {
+                            // 两个图标叠着淡入淡出，避免切换时 symbol 重载出现“图标消失”的一帧
+                            ZStack {
+                                Image(systemName: item.icon)
+                                    .opacity(tab == item ? 0 : 1)
+                                Image(systemName: item.selectedIcon)
+                                    .opacity(tab == item ? 1 : 0)
+                            }
                             .font(.system(size: 19, weight: .semibold))
-                        Text(item.rawValue)
-                            .font(.system(size: 10, weight: .medium))
+                            .frame(height: 21)
+
+                            Text(item.rawValue)
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .foregroundStyle(tab == item ? Color.amAccent : Color.white.opacity(0.72))
                     }
-                    .foregroundStyle(tab == item ? Color.amAccent : Color.white.opacity(0.72))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
-                    .contentShape(Rectangle())   // 扩大点击热区，避免只有图标文字能点
+                    .contentShape(Rectangle())   // 扩大点击热区
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: tab)
         .glassCapsule()
     }
 }

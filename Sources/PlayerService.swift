@@ -77,6 +77,9 @@ final class PlayerService: ObservableObject {
     private var serverPlaying = false
     private var volumePending: Double?
     private var volumeFlushTask: Task<Void, Never>?
+    private var volumeSending = false
+    /// 最近一次服务端状态的时间，用来在两个轮询之间平滑推算播放进度
+    private var stateSyncedAt = Date()
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -109,7 +112,7 @@ final class PlayerService: ObservableObject {
         pollTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 await self.refresh()
-                try? await Task.sleep(nanoseconds: 320_000_000)
+                try? await Task.sleep(nanoseconds: 200_000_000)
             }
         }
     }
@@ -183,6 +186,7 @@ final class PlayerService: ObservableObject {
         if active != old {
             state = active
         }
+        stateSyncedAt = Date()
         if active.lyricsRev >= 0 { lyricsRev = active.lyricsRev }
         let newStatus = active.connected ? "已连接 · \(active.playing ? "播放中" : "已暂停")" : "电脑端未连上网易云"
         if newStatus != status {
@@ -361,7 +365,29 @@ final class PlayerService: ObservableObject {
     func seek(to seconds: Double) async {
         await send("/api/seek", body: ["sec": max(0, seconds)])
         state.current = max(0, seconds)
+        stateSyncedAt = Date()
         updateNowPlaying(state)
+    }
+
+    /// 两个轮询之间按本地时间平滑推进，避免歌词/进度条每 200ms 才跳一下
+    func estimatedPosition(at date: Date = Date()) -> Double {
+        guard state.playing else { return state.current }
+        let delta = max(0, min(2.0, date.timeIntervalSince(stateSyncedAt)))
+        let value = state.current + delta
+        if state.total > 0 {
+            return min(state.total, value)
+        }
+        return value
+    }
+
+    /// 按给定时间找当前歌词行（+0.15s 容差，避免同一行闪回）
+    func lyricIndex(at time: Double) -> Int? {
+        guard !lyrics.isEmpty else { return nil }
+        var idx: Int?
+        for (i, line) in lyrics.enumerated() where line.time <= time + 0.15 {
+            idx = i
+        }
+        return idx
     }
 
     /// 无极音量：界面跟手，网络侧 40ms 合并一次，只发最后一个值。
@@ -406,9 +432,14 @@ final class PlayerService: ObservableObject {
     }
 
     private func flushVolume() {
-        guard let v = volumePending else { return }
+        // 串行发送：一次只让一个音量请求在飞，避免旧请求后到、把电脑音量拨回去
+        guard !volumeSending, let v = volumePending else { return }
         volumePending = nil
-        Task { await send("/api/volume", body: ["vol": v]) }
+        volumeSending = true
+        Task {
+            await send("/api/volume", body: ["vol": v])
+            volumeSending = false
+        }
     }
 
     func toggleMute() {
@@ -579,13 +610,8 @@ final class PlayerService: ObservableObject {
         return lyrics[idx].text
     }
 
-    /// 当前歌词高亮行
+    /// 当前歌词高亮行（用平滑后的本地时间）
     func currentLyricIndex() -> Int? {
-        guard !lyrics.isEmpty else { return nil }
-        var idx: Int?
-        for (i, line) in lyrics.enumerated() where line.time <= state.current + 0.2 {
-            idx = i
-        }
-        return idx
+        lyricIndex(at: estimatedPosition())
     }
 }

@@ -42,6 +42,7 @@ struct ContentView: View {
     @ObservedObject var theme: Customization
 
     @State private var showSettings = false
+    @State private var showPlayer = false
     @State private var dragValue: Double?
     @State private var tab: RemoteTab = .home
     @State private var route: PlaylistRoute?
@@ -69,7 +70,7 @@ struct ContentView: View {
 
             VStack(spacing: 10) {
                 MiniPlayerBar(service: service) {
-                    tab = .home
+                    showPlayer = true
                 }
                 AMTabBar(tab: $tab)
             }
@@ -84,6 +85,9 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
             SettingsView(settings: settings, service: service, theme: theme)
+        }
+        .fullScreenCover(isPresented: $showPlayer) {
+            NowPlayingView(service: service, theme: theme)
         }
         .sheet(item: $route) { r in
             PlaylistSheet(service: service,
@@ -111,12 +115,19 @@ struct ContentView: View {
             LargeTitle(text: "正在播放", trailing: AnyView(settingsButton))
 
             VStack(spacing: 16) {
-                CoverImage(url: st.cover,
-                           seed: st.song.isEmpty ? "未播放" : st.song,
-                           size: 248, symbol: "music.note", cornerRadius: 12)
-                    .shadow(color: .black.opacity(0.55), radius: 24, y: 14)
-                    .scaleEffect(st.playing ? 1.0 : 0.94)
-                    .animation(.spring(response: 0.5, dampingFraction: 0.8), value: st.playing)
+                Button {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    showPlayer = true
+                } label: {
+                    CoverImage(url: st.cover,
+                               seed: st.song.isEmpty ? "未播放" : st.song,
+                               size: 248, symbol: "music.note", cornerRadius: 12)
+                        .shadow(color: .black.opacity(0.55), radius: 24, y: 14)
+                        .scaleEffect(st.playing ? 1.0 : 0.94)
+                        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: st.playing)
+                }
+                .buttonStyle(ScaleButtonStyle())
+                .accessibilityLabel("打开播放页")
 
                 VStack(spacing: 4) {
                     Text(st.song.isEmpty ? "等待音乐播放…" : st.song)
@@ -197,11 +208,11 @@ struct ContentView: View {
 
             Button { service.previous() } label: {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 25, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 50, height: 50)
+                    .glassIconButton(size: 52)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidPressStyle())
 
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -219,15 +230,15 @@ struct ContentView: View {
                 }
                 .glassCircle(diameter: 76)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidPressStyle(scale: 0.94, glow: false))
 
             Button { service.next() } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 25, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 50, height: 50)
+                    .glassIconButton(size: 52)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidPressStyle())
 
             Button {
                 heartPulse = true
@@ -286,47 +297,9 @@ struct ContentView: View {
     }
 
     private var lyricsBlock: some View {
-        let index = service.currentLyricIndex()
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("歌词")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                Spacer()
-                if st.loading { ProgressView().controlSize(.mini) }
-            }
-            if service.lyrics.isEmpty {
-                Text(st.loading ? "歌词加载中…" : "暂无歌词")
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.45))
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            ForEach(Array(service.lyrics.enumerated()), id: \.offset) { i, line in
-                                Text(line.text)
-                                    .font(.system(size: i == index ? 17 : 15, weight: i == index ? .semibold : .regular))
-                                    .foregroundStyle(i == index ? Color.white : Color.white.opacity(0.42))
-                                    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: index)
-                                    .id(i)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .scrollIndicators(.hidden)
-                    .frame(height: 190)
-                    .onChange(of: index) { _, newValue in
-                        guard let newValue else { return }
-                        withAnimation(.easeInOut(duration: 0.28)) {
-                            proxy.scrollTo(newValue, anchor: .center)
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .glassSurface(radius: 16)
+        SyncedLyricsView(service: service, height: 190, showsHeader: true)
+            .padding(16)
+            .glassSurface(radius: 18)
     }
 
     // MARK: - 新发现
@@ -416,7 +389,13 @@ struct ContentView: View {
                 Divider().overlay(Color.white.opacity(0.10))
                 rowCell(icon: "info.circle", title: "连接状态", trailing: service.status, action: nil)
             }
-            .glassSurface(radius: 14)
+            // 列表用实色半透明底，不用 glassEffect：切换页面时玻璃层重建会让行内 SF Symbol 闪一下
+            .background(Color.black.opacity(0.24),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+            )
 
             Text("最近播放")
                 .font(.headline)
@@ -537,7 +516,11 @@ struct ContentView: View {
                             service.playSearchItem(item)
                         } label: {
                             HStack(spacing: 12) {
-                                CoverArt(seed: item.title, size: 42, symbol: "music.note", cornerRadius: 6)
+                                CoverImage(url: item.cover ?? "",
+                                           seed: item.title,
+                                           size: 46,
+                                           symbol: "music.note",
+                                           cornerRadius: 7)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.title.isEmpty ? "未知歌曲" : item.title)
                                         .font(.subheadline.weight(.medium))
@@ -571,7 +554,12 @@ struct ContentView: View {
                         }
                     }
                 }
-                .glassSurface(radius: 14)
+                .background(Color.black.opacity(0.24),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+                )
             }
         }
     }
@@ -668,7 +656,7 @@ struct SettingsView: View {
                     AppIconPicker()
                 }
 
-                Section("版本 1.9 · 潇龙·听") {
+                Section("版本 2.0 · 潇龙·听") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。界面已按 iOS 26 官方 Liquid Glass 接口适配。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
