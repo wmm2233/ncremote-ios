@@ -69,7 +69,7 @@ final class Customization: ObservableObject {
         let defaults = UserDefaults.standard
         let count = defaults.integer(forKey: Keys.guardCount)
         let last = defaults.object(forKey: Keys.guardAt) as? Date ?? .distantPast
-        let quick = Date().timeIntervalSince(last) < 8
+        let quick = Date().timeIntervalSince(last) < 15
         let next = quick ? count + 1 : 1
         defaults.set(next, forKey: Keys.guardCount)
         defaults.set(Date(), forKey: Keys.guardAt)

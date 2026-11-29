@@ -75,7 +75,6 @@ struct ContentView: View {
                 }
                 AMTabBar(tab: $tab)
             }
-            .glassGroup(spacing: 10)
             .padding(.horizontal, 12)
             .padding(.bottom, 2)
         }
