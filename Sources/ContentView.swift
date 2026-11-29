@@ -79,7 +79,7 @@ struct ContentView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 2)
         }
-        .background(theme.wallpaper == nil ? Color.black : Color.clear)
+        .background(theme.display == nil ? Color.black : Color.clear)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
             SettingsView(settings: settings, service: service, theme: theme)
