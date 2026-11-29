@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-26
@@ -15,11 +18,23 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Show versions
+        run: |
+          xcodebuild -version
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Read version
+        id: ver
+        run: |
+          VERSION=$(awk '/MARKETING_VERSION:/ {gsub(/"/,"",$2); print $2; exit}' project.yml)
+          BUILD=$(awk '/CURRENT_PROJECT_VERSION:/ {gsub(/"/,"",$2); print $2; exit}' project.yml)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "ipa=潇龙听-${VERSION}-unsigned.ipa" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION build=$BUILD"
 
       - name: Build (no code signing)
         run: |
@@ -35,19 +50,28 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build.log
 
+      - name: Verify alternate icons in built app
+        run: |
+          set -e
+          PLIST="build/Build/Products/Release-iphoneos/NCRemote.app/Info.plist"
+          echo "--- CFBundleIcons ---"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundleAlternateIcons" "$PLIST"
+          test -f "build/Build/Products/Release-iphoneos/NCRemote.app/Assets.car"
+
       - name: Package IPA
         run: |
           set -e
           APP="build/Build/Products/Release-iphoneos/NCRemote.app"
           ls -la "$APP"
+          rm -rf out
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
-          cd out
-          zip -qry ../NCRemote-unsigned.ipa Payload
-          cd ..
-          ls -la NCRemote-unsigned.ipa
+          (cd out && zip -qry "../${{ steps.ver.outputs.ipa }}" Payload)
+          cp "${{ steps.ver.outputs.ipa }}" NCRemote-unsigned.ipa
+          ls -la ./*.ipa
 
-      # 把 ipa 和编译日志都丢到 filebin（每次用 run_number 命名的文件名，避免覆盖失败）
+      # 把 ipa 和编译日志都丢到 filebin，方便没有 GitHub 账号时直接取
       - name: Publish to filebin
         if: always()
         continue-on-error: true
@@ -70,10 +94,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NCRemote-unsigned-ipa
-          path: NCRemote-unsigned.ipa
+          path: |
+            ${{ steps.ver.outputs.ipa }}
+            NCRemote-unsigned.ipa
+            build.log
           retention-days: 30
 
-      # 仓库 Actions 权限当前为只读，这一步可能失败；失败不影响构建与 artifact
+      # 同步到 dist 分支，电脑端可直接用 raw 链接下载（工作流已给 contents: write）
       - name: Publish ipa to dist branch
         continue-on-error: true
         run: |
@@ -82,9 +109,10 @@ jobs:
           git init -q -b dist
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp "$GITHUB_WORKSPACE/${{ steps.ver.outputs.ipa }}" .
           cp "$GITHUB_WORKSPACE/NCRemote-unsigned.ipa" .
           echo "commit $GITHUB_SHA" > BUILD_INFO.txt
-          echo "version 1.3 (4)" >> BUILD_INFO.txt
+          echo "version ${{ steps.ver.outputs.version }} (${{ steps.ver.outputs.build }})" >> BUILD_INFO.txt
           git add -A
           git commit -qm "ipa: $GITHUB_SHA"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" dist

@@ -29,17 +29,17 @@
 		</dict>
 		<key>CFBundleAlternateIcons</key>
 		<dict>
-			<key>AltDark</key>
+			<key>AppIconAltDark</key>
 			<dict>
 				<key>CFBundleIconName</key>
 				<string>AppIconAltDark</string>
 			</dict>
-			<key>AltPink</key>
+			<key>AppIconAltPink</key>
 			<dict>
 				<key>CFBundleIconName</key>
 				<string>AppIconAltPink</string>
 			</dict>
-			<key>AltDoodle</key>
+			<key>AppIconAltDoodle</key>
 			<dict>
 				<key>CFBundleIconName</key>
 				<string>AppIconAltDoodle</string>

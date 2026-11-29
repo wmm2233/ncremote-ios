@@ -10,6 +10,7 @@ extension UIImage {
         let target = CGSize(width: side, height: side)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
+        format.opaque = false
         return UIGraphicsImageRenderer(size: target, format: format).image { _ in
             let w = size.width, h = size.height
             guard w > 0, h > 0 else { return }
@@ -21,26 +22,31 @@ extension UIImage {
     }
 }
 
-/// 自定义外观：壁纸、透明度、模糊度
-/// 关键点：图片一律按 1024 缩略图解码 + CoreImage 预渲染模糊，视图里不再用实时 blur，
-/// 避免大图进 SwiftUI 渲染管线把内存/GPU 打爆（上一版就是这么崩的）
+/// 自定义外观：壁纸、透明度、模糊度。
+///
+/// 关键点：
+/// - 图片一律按缩略图解码（最长边 1400），视图里不再实时 blur，避免大图把内存打爆；
+/// - 之前那套「连续两次快速启动就删壁纸」的自愈逻辑会误伤正常用户（退出再进壁纸就没了），
+///   这里去掉，改为解码失败时安静回落到默认背景，并保留手动「恢复默认」按钮。
 @MainActor
 final class Customization: ObservableObject {
     /// 已经模糊好的展示图（视图里只做 opacity，不再 blur）
     @Published private(set) var display: UIImage?
+    @Published private(set) var hasWallpaper = false
     @Published var wallOpacity: Double {
         didSet { UserDefaults.standard.set(wallOpacity, forKey: Keys.opacity) }
     }
     @Published var wallBlur: Double {
-        didSet { UserDefaults.standard.set(wallBlur, forKey: Keys.blur); scheduleRender() }
+        didSet {
+            UserDefaults.standard.set(wallBlur, forKey: Keys.blur)
+            scheduleRender()
+        }
     }
 
     private enum Keys {
         static let opacity = "ncr.wall.opacity"
         static let blur = "ncr.wall.blur"
         static let file = "wallpaper.jpg"
-        static let guardCount = "ncr.wall.guard"
-        static let guardAt = "ncr.wall.guardAt"
     }
 
     private var source: UIImage?
@@ -56,46 +62,33 @@ final class Customization: ObservableObject {
         let defaults = UserDefaults.standard
         wallOpacity = defaults.object(forKey: Keys.opacity) as? Double ?? 1.0
         wallBlur = defaults.object(forKey: Keys.blur) as? Double ?? 0
-        crashGuard()
         // 解码走缩略图，绝不把原图整张读进内存
-        source = Self.downsampled(fileURL, maxPixel: 1024)
-        if let source {
-            display = Self.blurred(source, radius: wallBlur)
+        if let image = Self.downsampled(fileURL, maxPixel: 1400) {
+            source = image
+            display = Self.blurred(image, radius: wallBlur)
+            hasWallpaper = true
         }
     }
 
-    /// 连续两次启动间隔极短，说明上次是崩溃退出：为了能进 App，自动清掉壁纸
-    private func crashGuard() {
-        let defaults = UserDefaults.standard
-        let count = defaults.integer(forKey: Keys.guardCount)
-        let last = defaults.object(forKey: Keys.guardAt) as? Date ?? .distantPast
-        let quick = Date().timeIntervalSince(last) < 15
-        let next = quick ? count + 1 : 1
-        defaults.set(next, forKey: Keys.guardCount)
-        defaults.set(Date(), forKey: Keys.guardAt)
-        if next >= 2 {
-            defaults.set(0, forKey: Keys.guardCount)
-            try? FileManager.default.removeItem(at: fileURL)
-            defaults.set(0.0, forKey: Keys.blur)
-            defaults.set(1.0, forKey: Keys.opacity)
+    @discardableResult
+    func setWallpaper(_ data: Data) -> Bool {
+        guard let image = Self.downsampled(data, maxPixel: 1400) else { return false }
+        source = image
+        if let jpg = image.jpegData(compressionQuality: 0.85) {
+            // 原子写入：写到一半被杀也不会留下坏文件
+            try? jpg.write(to: fileURL, options: .atomic)
         }
-    }
-
-    func setWallpaper(_ data: Data) {
-        guard let img = Self.downsampled(data, maxPixel: 1024) else { return }
-        source = img
-        if let jpg = img.jpegData(compressionQuality: 0.82) {
-            let tmp = fileURL.appendingPathExtension("tmp")
-            try? jpg.write(to: tmp)
-            try? FileManager.default.removeItem(at: fileURL)
-            try? FileManager.default.moveItem(at: tmp, to: fileURL)
-        }
-        display = Self.blurred(img, radius: wallBlur)
+        display = Self.blurred(image, radius: wallBlur)
+        hasWallpaper = true
+        return true
     }
 
     func clearWallpaper() {
+        renderTask?.cancel()
+        renderTask = nil
         source = nil
         display = nil
+        hasWallpaper = false
         try? FileManager.default.removeItem(at: fileURL)
     }
 
@@ -109,17 +102,16 @@ final class Customization: ObservableObject {
 
     private func scheduleRender() {
         renderTask?.cancel()
-        renderTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            guard !Task.isCancelled, let self, let source = self.source else { return }
-            let radius = self.wallBlur
-            let image = Self.blurred(source, radius: radius)
-            self.display = image
+        renderTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled, let self, let image = self.source else { return }
+            self.display = Self.blurred(image, radius: self.wallBlur)
         }
     }
 
     private static func downsampled(_ url: URL, maxPixel: CGFloat) -> UIImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path),
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return downsampled(src, maxPixel: maxPixel)
     }
 
@@ -139,9 +131,10 @@ final class Customization: ObservableObject {
     }
 
     private static func blurred(_ image: UIImage, radius: Double) -> UIImage? {
-        guard radius > 0.5, let ci = CIImage(image: image) else { return image }
+        let value = min(40, max(0, radius))
+        guard value > 0.5, let ci = CIImage(image: image) else { return image }
         let output = ci.clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: value])
             .cropped(to: ci.extent)
         guard let cg = ciContext.createCGImage(output, from: ci.extent) else { return image }
         return UIImage(cgImage: cg)
@@ -161,7 +154,8 @@ struct AppBackground: View {
                     .resizable()
                     .scaledToFill()
                     .opacity(theme.wallOpacity)
-                    .ignoresSafeArea()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
             } else {
                 AuroraBackground(playing: playing)
             }
@@ -175,13 +169,17 @@ struct AppBackground: View {
 struct WallpaperPicker: View {
     @ObservedObject var theme: Customization
     @State private var item: PhotosPickerItem?
+    @State private var loading = false
+    @State private var message = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Group {
                     if let img = theme.display {
-                        Image(uiImage: img).resizable().scaledToFill()
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
                     } else {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(Color.white.opacity(0.08))
@@ -189,40 +187,92 @@ struct WallpaperPicker: View {
                     }
                 }
                 .frame(width: 64, height: 64)
+                .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                PhotosPicker(selection: $item, matching: .images) {
-                    Label(theme.display == nil ? "选择壁纸" : "更换壁纸", systemImage: "photo.on.rectangle")
-                        .font(.subheadline)
+                VStack(alignment: .leading, spacing: 4) {
+                    PhotosPicker(selection: $item, matching: .images) {
+                        Label(theme.hasWallpaper ? "更换壁纸" : "选择壁纸", systemImage: "photo.on.rectangle")
+                            .font(.subheadline)
+                    }
+                    .disabled(loading)
+
+                    if loading {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("正在处理图片…")
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.5))
+                        }
+                    } else if !message.isEmpty {
+                        Text(message)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.5))
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("建议用竖图，会自动裁切并压缩。")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.4))
+                    }
                 }
+
                 Spacer(minLength: 0)
-                if theme.display != nil {
-                    Button("清除") { theme.clearWallpaper() }
-                        .font(.caption)
-                        .foregroundStyle(.red)
+
+                if theme.hasWallpaper {
+                    Button(role: .destructive) {
+                        theme.clearWallpaper()
+                        message = "已恢复默认背景"
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.footnote)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red.opacity(0.9))
+                    .accessibilityLabel("恢复默认背景")
                 }
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("透明度 \(Int(theme.wallOpacity * 100))%")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.5))
+                HStack {
+                    Text("透明度")
+                    Spacer()
+                    Text("\(Int(theme.wallOpacity * 100))%")
+                        .monospacedDigit()
+                }
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.5))
                 Slider(value: $theme.wallOpacity, in: 0.15...1.0)
+                    .tint(Color.amAccent)
             }
+
             VStack(alignment: .leading, spacing: 2) {
-                Text("模糊度 \(Int(theme.wallBlur))")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.5))
+                HStack {
+                    Text("模糊度")
+                    Spacer()
+                    Text("\(Int(theme.wallBlur))")
+                        .monospacedDigit()
+                }
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.5))
                 Slider(value: $theme.wallBlur, in: 0...40, step: 1)
+                    .tint(Color.amAccent)
             }
         }
         .padding(.vertical, 2)
         .onChange(of: item) { _, newValue in
             guard let newValue else { return }
-            Task {
-                if let data = try? await newValue.loadTransferable(type: Data.self) {
-                    theme.setWallpaper(data)
+            Task { @MainActor in
+                loading = true
+                message = ""
+                defer {
+                    loading = false
+                    item = nil          // 允许重复选择同一张图
                 }
+                guard let data = try? await newValue.loadTransferable(type: Data.self) else {
+                    message = "读取图片失败，换一张试试"
+                    return
+                }
+                message = theme.setWallpaper(data) ? "壁纸已保存" : "这张图片无法解析"
             }
         }
     }
@@ -235,25 +285,57 @@ struct WallpaperPreview: View {
     var body: some View {
         ZStack {
             Color.black
+
             if let img = theme.display {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
                     .opacity(theme.wallOpacity)
+            } else {
+                LinearGradient(
+                    colors: [Color(red: 0.16, green: 0.10, blue: 0.24),
+                             Color(red: 0.06, green: 0.07, blue: 0.12)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                )
+                Text("还没有壁纸")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.35))
             }
-            HStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
-                    .frame(height: 54)
-                    .overlay(HStack {
-                        Image(systemName: "music.note").font(.caption)
-                        Text("潇龙·听 预览").font(.caption.weight(.medium))
-                    }.foregroundStyle(.white.opacity(0.85)))
-                    .padding(.horizontal, 10)
+
+            // 底部一小条暗角，保证预览里的玻璃条看得清
+            LinearGradient(colors: [.clear, .black.opacity(0.35)],
+                           startPoint: .center, endPoint: .bottom)
+
+            VStack {
+                Spacer()
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.white.opacity(0.15))
+                        .frame(width: 38, height: 38)
+                        .overlay(Image(systemName: "music.note").foregroundStyle(.white.opacity(0.8)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("潇龙·听 预览").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        Text("液态玻璃 / 壁纸效果").font(.caption2).foregroundStyle(.white.opacity(0.6))
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "play.fill").font(.caption).foregroundStyle(.white.opacity(0.85))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .glassCapsule()
+                .padding(12)
             }
         }
-        .frame(height: 120)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(height: 156)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
+        )
         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
     }
 }
