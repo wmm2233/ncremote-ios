@@ -88,80 +88,97 @@ struct ContentView: View {
         }
     }
 
-    /// 主界面。和播放页做整页切换，不用 sheet / fullScreenCover：
-    /// 系统弹层会把玻璃层一起缩放，iOS 26 上会留下巨大的胶囊残影。
+    /// 主界面：原生 TabView，Tab 栏和导航栏的液态玻璃由 iOS 26 自动提供。
+    /// 底部迷你播放条用 `.bar` 材料放在安全区里，不再自己画玻璃胶囊。
     private var mainContent: some View {
-        ZStack(alignment: .bottom) {
-            ScrollView {
-                VStack(spacing: 18) {
-                    switch tab {
-                    case .home: homePage
-                    case .discover: discoverPage
-                    case .library: libraryPage
-                    case .search: searchPage
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 132)
-            }
-            .scrollIndicators(.hidden)
-
-            VStack(spacing: 10) {
-                MiniPlayerBar(service: service) {
-                    showPlayer = true
-                }
-                AMTabBar(tab: $tab)
+        TabView(selection: $tab) {
+            homePage
+                .tabItem { Label("主页", systemImage: "play.square") }
+                .tag(RemoteTab.home)
+            discoverPage
+                .tabItem { Label("新发现", systemImage: "sparkles") }
+                .tag(RemoteTab.discover)
+            libraryPage
+                .tabItem { Label("资料库", systemImage: "square.stack") }
+                .tag(RemoteTab.library)
+            searchPage
+                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                .tag(RemoteTab.search)
+        }
+        .tint(Color.amAccent)
+        .background {
+            AppBackground(theme: theme, playing: st.playing)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            MiniPlayerBar(service: service) {
+                showPlayer = true
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 12)
-            .padding(.bottom, 2)
-        }
-        // 背景只作为 background，不能作为 ZStack 的子视图：否则 ignoresSafeArea 的图片
-        // 会把整个 ZStack 撑到安全区外，标题被顶到状态栏、玻璃层也会跑位。
-        .background {
-            AppBackground(theme: theme, playing: st.playing)
+            .padding(.bottom, 4)
         }
     }
 
     // MARK: - 主页（正在播放）
 
     private var homePage: some View {
-        VStack(spacing: 20) {
-            LargeTitle(text: "正在播放", trailing: AnyView(settingsButton))
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    VStack(spacing: 16) {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                            showPlayer = true
+                        } label: {
+                            CoverImage(url: st.cover,
+                                       seed: st.song.isEmpty ? "未播放" : st.song,
+                                       size: 248, symbol: "music.note", cornerRadius: 12)
+                                .shadow(color: .black.opacity(0.55), radius: 24, y: 14)
+                                .scaleEffect(st.playing ? 1.0 : 0.94)
+                                .animation(.spring(response: 0.5, dampingFraction: 0.8), value: st.playing)
+                        }
+                        .buttonStyle(ScaleButtonStyle())
+                        .accessibilityLabel("打开播放页")
 
-            VStack(spacing: 16) {
-                Button {
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                    showPlayer = true
-                } label: {
-                    CoverImage(url: st.cover,
-                               seed: st.song.isEmpty ? "未播放" : st.song,
-                               size: 248, symbol: "music.note", cornerRadius: 12)
-                        .shadow(color: .black.opacity(0.55), radius: 24, y: 14)
-                        .scaleEffect(st.playing ? 1.0 : 0.94)
-                        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: st.playing)
-                }
-                .buttonStyle(ScaleButtonStyle())
-                .accessibilityLabel("打开播放页")
+                        VStack(spacing: 4) {
+                            Text(st.song.isEmpty ? "等待音乐播放…" : st.song)
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                            Text(st.artist.isEmpty ? " " : st.artist)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.amAccent)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
 
-                VStack(spacing: 4) {
-                    Text(st.song.isEmpty ? "等待音乐播放…" : st.song)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                    Text(st.artist.isEmpty ? " " : st.artist)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.amAccent)
-                        .lineLimit(1)
+                    progressBlock
+                    transportBlock
+                    volumeBlock
+                    lyricsBlock
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
-            .frame(maxWidth: .infinity)
+            .scrollIndicators(.hidden)
+            .background { AppBackground(theme: theme, playing: st.playing) }
+            .navigationTitle("正在播放")
+            .toolbar { settingsToolbar }
+        }
+    }
 
-            progressBlock
-            transportBlock
-            volumeBlock
-            lyricsBlock
+    @ToolbarContentBuilder
+    private var settingsToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .accessibilityLabel("设置")
         }
     }
 
@@ -320,27 +337,36 @@ struct ContentView: View {
     // MARK: - 新发现
 
     private var discoverPage: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            LargeTitle(text: "新发现", trailing: AnyView(settingsButton))
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    bigCard(
+                        title: "每日推荐",
+                        subtitle: "每天 6 点更新 · 按你的口味挑 30 首",
+                        icon: "calendar",
+                        colors: [Color(red: 1.0, green: 0.42, blue: 0.34), Color(red: 0.93, green: 0.15, blue: 0.30)],
+                        route: PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首")
+                    )
+                    bigCard(
+                        title: "我喜欢的音乐",
+                        subtitle: "红心歌单 · 想听的都在这",
+                        icon: "heart.fill",
+                        colors: [Color(red: 0.96, green: 0.20, blue: 0.44), Color(red: 0.62, green: 0.16, blue: 0.86)],
+                        route: PlaylistRoute(key: "liked", title: "我喜欢的音乐", subtitle: "你的红心收藏")
+                    )
 
-            bigCard(
-                title: "每日推荐",
-                subtitle: "每天 6 点更新 · 按你的口味挑 30 首",
-                icon: "calendar",
-                colors: [Color(red: 1.0, green: 0.42, blue: 0.34), Color(red: 0.93, green: 0.15, blue: 0.30)],
-                route: PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首")
-            )
-            bigCard(
-                title: "我喜欢的音乐",
-                subtitle: "红心歌单 · 想听的都在这",
-                icon: "heart.fill",
-                colors: [Color(red: 0.96, green: 0.20, blue: 0.44), Color(red: 0.62, green: 0.16, blue: 0.86)],
-                route: PlaylistRoute(key: "liked", title: "我喜欢的音乐", subtitle: "你的红心收藏")
-            )
-
-            Text("点开卡片可以看完整曲目、单首点播。")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.4))
+                    Text("点开卡片可以看完整曲目、单首点播。")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.4))
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+            .scrollIndicators(.hidden)
+            .background { AppBackground(theme: theme, playing: st.playing) }
+            .navigationTitle("新发现")
+            .toolbar { settingsToolbar }
         }
     }
 
@@ -383,44 +409,52 @@ struct ContentView: View {
     // MARK: - 资料库
 
     private var libraryPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            LargeTitle(text: "资料库", trailing: AnyView(settingsButton))
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 16) {
+                        libraryTile(title: "每日推荐", subtitle: "30 首", symbol: "calendar", seed: "daily",
+                                    route: PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首"))
+                        libraryTile(title: "我喜欢的音乐", subtitle: "红心", symbol: "heart.fill", seed: "liked",
+                                    route: PlaylistRoute(key: "liked", title: "我喜欢的音乐", subtitle: "你的红心收藏"))
+                    }
 
-            HStack(spacing: 16) {
-                libraryTile(title: "每日推荐", subtitle: "30 首", symbol: "calendar", seed: "daily",
-                            route: PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首"))
-                libraryTile(title: "我喜欢的音乐", subtitle: "红心", symbol: "heart.fill", seed: "liked",
-                            route: PlaylistRoute(key: "liked", title: "我喜欢的音乐", subtitle: "你的红心收藏"))
-            }
+                    VStack(spacing: 0) {
+                        rowCell(icon: "music.note.list", title: "播放列表", trailing: "2 个") {
+                            route = PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首")
+                        }
+                        Divider().overlay(Color.white.opacity(0.10))
+                        rowCell(icon: "magnifyingglass", title: "搜索全部", trailing: nil) {
+                            tab = .search
+                        }
+                        Divider().overlay(Color.white.opacity(0.10))
+                        rowCell(icon: "info.circle", title: "连接状态", trailing: service.status, action: nil)
+                    }
+                    .background(Color.black.opacity(0.24),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+                    )
 
-            VStack(spacing: 0) {
-                rowCell(icon: "music.note.list", title: "播放列表", trailing: "2 个") {
-                    route = PlaylistRoute(key: "daily", title: "每日推荐", subtitle: "按你的口味挑选的 30 首")
+                    Text("最近播放")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    libraryTile(title: st.song.isEmpty ? "未在播放" : st.song,
+                                subtitle: st.artist.isEmpty ? "—" : st.artist,
+                                symbol: "music.note",
+                                seed: st.song.isEmpty ? "空" : st.song,
+                                cover: st.cover,
+                                route: nil)
                 }
-                Divider().overlay(Color.white.opacity(0.10))
-                rowCell(icon: "magnifyingglass", title: "搜索全部", trailing: nil) {
-                    withAnimation { tab = .search }
-                }
-                Divider().overlay(Color.white.opacity(0.10))
-                rowCell(icon: "info.circle", title: "连接状态", trailing: service.status, action: nil)
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
-            // 列表用实色半透明底，不用 glassEffect：切换页面时玻璃层重建会让行内 SF Symbol 闪一下
-            .background(Color.black.opacity(0.24),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
-            )
-
-            Text("最近播放")
-                .font(.headline)
-                .foregroundStyle(.white)
-            libraryTile(title: st.song.isEmpty ? "未在播放" : st.song,
-                        subtitle: st.artist.isEmpty ? "—" : st.artist,
-                        symbol: "music.note",
-                        seed: st.song.isEmpty ? "空" : st.song,
-                        cover: st.cover,
-                        route: nil)
+            .scrollIndicators(.hidden)
+            .background { AppBackground(theme: theme, playing: st.playing) }
+            .navigationTitle("资料库")
+            .toolbar { settingsToolbar }
         }
     }
 
@@ -482,88 +516,64 @@ struct ContentView: View {
     // MARK: - 搜索
 
     private var searchPage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            LargeTitle(text: "搜索")
-
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.5))
-                TextField("歌曲、歌手", text: $searchText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    .onSubmit { runSearch() }
-                    .foregroundStyle(.white)
-                if !searchText.isEmpty {
-                    Button {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { searchText = "" }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.white.opacity(0.35))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .glassSurface(radius: 11)
-
-            if service.searching {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(service.searchMessage.isEmpty ? "搜索中…" : service.searchMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.55))
-                    Spacer()
-                }
-            } else if !service.searchMessage.isEmpty {
-                Text(service.searchMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-
-            if !service.searchResults.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(service.searchResults) { item in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            service.playSearchItem(item)
-                        } label: {
-                            HStack(spacing: 12) {
-                                CoverImage(url: item.cover ?? "",
-                                           seed: item.title,
-                                           size: 46,
-                                           symbol: "music.note",
-                                           cornerRadius: 7)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.title.isEmpty ? "未知歌曲" : item.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    HStack(spacing: 6) {
-                                        Text(item.artist)
-                                            .lineLimit(1)
-                                        if let vip = item.vip, vip {
-                                            Text("VIP")
-                                                .font(.system(size: 9, weight: .bold))
-                                                .padding(.horizontal, 4)
-                                                .padding(.vertical, 1)
-                                                .background(Color.amAccent.opacity(0.8), in: Capsule())
-                                        }
-                                    }
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.45))
-                                }
-                                Spacer(minLength: 0)
-                                Image(systemName: "play.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.4))
-                            }
-                            .padding(.vertical, 9)
-                            .padding(.horizontal, 6)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if service.searching {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(service.searchMessage.isEmpty ? "搜索中…" : service.searchMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.white.opacity(0.55))
+                            Spacer()
                         }
-                        .buttonStyle(RowHighlightStyle())
+                    } else if !service.searchMessage.isEmpty {
+                        Text(service.searchMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+
+                    if !service.searchResults.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(service.searchResults) { item in
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    service.playSearchItem(item)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        CoverImage(url: item.cover ?? "",
+                                                   seed: item.title,
+                                                   size: 46,
+                                                   symbol: "music.note",
+                                                   cornerRadius: 7)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(item.title.isEmpty ? "未知歌曲" : item.title)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            HStack(spacing: 6) {
+                                                Text(item.artist)
+                                                    .lineLimit(1)
+                                                if let vip = item.vip, vip {
+                                                    Text("VIP")
+                                                        .font(.system(size: 9, weight: .bold))
+                                                        .padding(.horizontal, 4)
+                                                        .padding(.vertical, 1)
+                                                        .background(Color.amAccent.opacity(0.8), in: Capsule())
+                                                }
+                                            }
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.45))
+                                        }
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "play.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.4))
+                                    }
+                                    .padding(.vertical, 9)
+                                    .padding(.horizontal, 6)
+                                }
+                                .buttonStyle(RowHighlightStyle())
                         if item.i != (service.searchResults.last?.i ?? -1) {
                             Divider().overlay(Color.white.opacity(0.08)).padding(.leading, 56)
                         }
@@ -576,8 +586,19 @@ struct ContentView: View {
                         .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
                 )
             }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
+        .scrollIndicators(.hidden)
+        .background { AppBackground(theme: theme, playing: st.playing) }
+        .navigationTitle("搜索")
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲、歌手")
+        .onSubmit(of: .search) { runSearch() }
+        .toolbar { settingsToolbar }
     }
+}
 
     private func runSearch() {
         let q = searchText.trimmingCharacters(in: .whitespaces)
@@ -671,7 +692,7 @@ struct SettingsView: View {
                     AppIconPicker()
                 }
 
-                Section("版本 2.3 · 潇龙·听") {
+                Section("版本 2.4 · 潇龙·听") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。界面已按 iOS 26 官方 Liquid Glass 接口适配。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
