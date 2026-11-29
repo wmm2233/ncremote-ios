@@ -33,7 +33,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee build.log
 
       - name: Package IPA
         run: |
@@ -47,15 +47,24 @@ jobs:
           cd ..
           ls -la NCRemote-unsigned.ipa
 
-      # 把 ipa 放到 filebin 的固定路径，电脑端能按固定链接直接下载
-      - name: Publish ipa to filebin
+      # 把 ipa 和编译日志都丢到 filebin（每次用 run_number 命名的文件名，避免覆盖失败）
+      - name: Publish to filebin
+        if: always()
         continue-on-error: true
         run: |
-          if [ ! -f build_bin.txt ]; then echo "no build_bin.txt"; exit 0; fi
           BIN=$(tr -d '\r\n' < build_bin.txt)
-          curl -sS --max-time 240 -A "Mozilla/5.0" -X PUT \
-            --data-binary @NCRemote-unsigned.ipa \
-            "https://filebin.net/$BIN/ncremote-unsigned.ipa" | head -c 500
+          RUM=${{ github.run_number }}
+          if [ -f NCRemote-unsigned.ipa ]; then
+            curl -sS --max-time 240 -A "Mozilla/5.0" -X PUT \
+              --data-binary @NCRemote-unsigned.ipa \
+              "https://filebin.net/$BIN/ncremote-$RUM.ipa" > /dev/null
+          fi
+          if [ -f build.log ]; then
+            curl -sS --max-time 240 -A "Mozilla/5.0" -X PUT \
+              --data-binary @build.log \
+              "https://filebin.net/$BIN/build-$RUM.log" > /dev/null
+          fi
+          echo "published $RUM"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
