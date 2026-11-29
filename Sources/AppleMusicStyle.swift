@@ -41,6 +41,39 @@ struct CoverArt: View {
     }
 }
 
+/// 真实封面：服务端给的 320 尺寸图；没有或加载失败时回落到渐变占位
+struct CoverImage: View {
+    var url: String = ""
+    var seed: String = ""
+    let size: CGFloat
+    var symbol: String = "music.note"
+    var cornerRadius: CGFloat? = nil
+
+    private var radius: CGFloat { cornerRadius ?? (size > 60 ? 12 : 6) }
+
+    var body: some View {
+        ZStack {
+            CoverArt(seed: seed.isEmpty ? "空" : seed, size: size, symbol: symbol, cornerRadius: cornerRadius)
+            if let u = URL(string: url), !url.isEmpty {
+                AsyncImage(url: u, transaction: Transaction(animation: .easeOut(duration: 0.18))) { phase in
+                    if case .success(let image) = phase {
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    }
+                }
+                .frame(width: size, height: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
+        )
+    }
+}
+
+/// 底部迷你播放条
+
 /// 底部迷你播放条（Apple Music 那种悬浮条）
 struct MiniPlayerBar: View {
     @ObservedObject var service: PlayerService
@@ -52,7 +85,7 @@ struct MiniPlayerBar: View {
         HStack(spacing: 10) {
             Button(action: onTap) {
                 HStack(spacing: 10) {
-                    CoverArt(seed: st.song.isEmpty ? "空" : st.song, size: 40, symbol: "music.note")
+                    CoverImage(url: st.cover, seed: st.song.isEmpty ? "空" : st.song, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(st.song.isEmpty ? "未在播放" : st.song)
                             .font(.subheadline.weight(.medium))
@@ -98,11 +131,7 @@ struct MiniPlayerBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
-        )
+        .glassSurface(radius: 14)
     }
 }
 
@@ -134,11 +163,7 @@ struct AMTabBar: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
-        )
+        .glassSurface(radius: 16)
     }
 }
 

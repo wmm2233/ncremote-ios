@@ -35,6 +35,44 @@ extension View {
             .shadow(color: Color.black.opacity(0.10), radius: 14, x: 0, y: 7)
     }
 
+    /// 卡片/条状容器：iOS 26 走官方液态玻璃，老系统走毛玻璃 + 高光描边
+    @ViewBuilder
+    func glassSurface(radius: CGFloat = 16) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+            self
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+        }
+        #else
+        self
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+        #endif
+    }
+
+    /// 圆形按钮（播放键）：官方液态玻璃 + 可交互
+    @ViewBuilder
+    func glassCircle(diameter: CGFloat) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            self
+                .background(Color.white.opacity(0.10), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+        }
+        #else
+        self
+            .background(Color.white.opacity(0.10), in: Circle())
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+        #endif
+    }
+
     @ViewBuilder
     func glassPill() -> some View {
         #if compiler(>=6.2)

@@ -23,10 +23,11 @@ struct PlayerState: Decodable, Equatable {
     var volume: Double = 50
     var muted: Bool = false
     var liked: Bool = false
+    var cover: String = ""
     var lyrics: [LyricLine]?
 
     enum CodingKeys: String, CodingKey {
-        case song, artist, current, total, playing, connected, loading, volume, muted, liked, lyrics
+        case song, artist, current, total, playing, connected, loading, volume, muted, liked, cover, lyrics
     }
 
     init() {}
@@ -43,6 +44,7 @@ struct PlayerState: Decodable, Equatable {
         volume = (try? c.decode(Double.self, forKey: .volume)) ?? 50
         muted = (try? c.decode(Bool.self, forKey: .muted)) ?? false
         liked = (try? c.decode(Bool.self, forKey: .liked)) ?? false
+        cover = (try? c.decodeIfPresent(String.self, forKey: .cover)) ?? ""
         lyrics = try? c.decodeIfPresent([LyricLine].self, forKey: .lyrics)
     }
 }
@@ -252,12 +254,15 @@ final class RemoteClient {
         try await sendPreferBridge("/api/play", body: ["key": key, "i": index])
     }
 
-    /// 读取当前播放模式
+    /// 读取当前播放模式（增强服务没起来时自动回落主服务，避免整条链路断掉）
     func fetchMode() async throws -> PlayMode {
-        var req: URLRequest?
-        if let bridge, !bridge.isEmpty { req = request(path: "/api/mode", on: bridge, timeout: 10) }
-        if req == nil { req = request(path: "/api/mode") }
-        guard let req else { throw RemoteError.badURL }
+        if let bridge, !bridge.isEmpty,
+           let req = request(path: "/api/mode", on: bridge, timeout: 8),
+           let d = try? await data(for: req),
+           let mode = (try? JSONDecoder().decode(ModeState.self, from: d))?.mode, !mode.isEmpty {
+            return PlayMode.parse(mode)
+        }
+        guard let req = request(path: "/api/mode", timeout: 12) else { throw RemoteError.badURL }
         let data = try await data(for: req)
         return PlayMode.parse((try? JSONDecoder().decode(ModeState.self, from: data))?.mode)
     }

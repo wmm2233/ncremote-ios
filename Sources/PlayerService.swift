@@ -53,12 +53,20 @@ final class PlayerService: ObservableObject {
     @Published var mode: PlayMode = .order
     @Published var transportPending = false
 
+    /// 本地先翻面，避免等服务器往返那一拍（v1.3 延迟优化）
+    @Published var optimisticPlaying: Bool?
+    /// 拖动音量时的本地值，松手清空
+    @Published var volumeDragValue: Double?
+
     let settings: AppSettings
     private var pollTask: Task<Void, Never>?
     private var silentPlayer: AVAudioPlayer?
     private var lastSongKey = ""
     private var lastLiveUpdate = Date.distantPast
     private var lastLyricsRev = ""
+    private var serverPlaying = false
+    private var volumePending: Double?
+    private var volumeFlushTask: Task<Void, Never>?
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -141,27 +149,36 @@ final class PlayerService: ObservableObject {
     }
 
     private func apply(_ st: PlayerState) {
-        let old = state
-        if st != old {
-            state = st
+        var active = st
+        serverPlaying = st.playing
+        if let pending = optimisticPlaying {
+            if st.playing == pending {
+                optimisticPlaying = nil
+            } else {
+                active.playing = pending      // 指令还在路上，界面先保持本地判断，避免跳动
+            }
         }
-        let newStatus = st.connected ? "已连接 · \(st.playing ? "播放中" : "已暂停")" : "电脑端未连上网易云"
+        let old = state
+        if active != old {
+            state = active
+        }
+        let newStatus = active.connected ? "已连接 · \(active.playing ? "播放中" : "已暂停")" : "电脑端未连上网易云"
         if newStatus != status {
             status = newStatus
         }
 
-        let songKey = st.song + "|" + st.artist
+        let songKey = active.song + "|" + active.artist
         if songKey != lastSongKey {
             lastSongKey = songKey
-            lyrics = st.lyrics ?? []
+            lyrics = active.lyrics ?? []
             lastLyricsRev = ""
-        } else if let incoming = st.lyrics {
-            lyrics = incoming
+        } else if let fresh = active.lyrics {
+            lyrics = fresh
         }
 
-        updateNowPlaying(st)
+        updateNowPlaying(active)
         LiveActivityController.shared.sync(
-            state: st,
+            state: active,
             base: settings.base,
             token: settings.token,
             previous: old
@@ -235,33 +252,43 @@ final class PlayerService: ObservableObject {
 
     func togglePlay() { Task { await performToggle() } }
 
-    /// 播放/暂停：先走主服务，1 秒内没生效就用增强服务直接点客户端播放按钮兜底。
-    /// （搜索框等输入控件抢走焦点时，空格键会被吞掉，这是 v1.1 播放键失灵的原因）
+    /// 播放/暂停：本地先翻面（界面零延迟），再用 80ms 轮询确认电脑端是否真的切过去了。
+    /// 服务端已改为 Ctrl+P 兜底，所以一次指令通常就够。
     func performToggle() async {
         guard !transportPending else { return }
         transportPending = true
         defer { transportPending = false }
 
         let expected = !state.playing
+        optimisticPlaying = expected
+        state.playing = expected
         status = "已发送播放指令…"
+
         await send("/api/playpause")
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        await refresh()
+        if await waitForPlaying(expected, within: 0.45) { return }
 
-        if state.playing != expected {
-            do {
-                try await client.forcePlayPause()
-                status = "正在用备用通道重发…"
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                await refresh()
-            } catch {
-                // 增强服务没起来，保持原状态
+        // 第一枪没落地：再补一枪（服务端三层兜底通常这时就成）
+        await send("/api/playpause")
+        if await waitForPlaying(expected, within: 0.7) { return }
+
+        optimisticPlaying = nil
+        state.playing = !expected
+        status = "电脑端没响应播放键，请确认网易云窗口没有被最小化或独占"
+    }
+
+    /// 轮询到电脑端状态与预期一致为止
+    private func waitForPlaying(_ expected: Bool, within seconds: Double) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            await refresh()
+            if serverPlaying == expected {
+                optimisticPlaying = nil
+                state.playing = expected
+                return true
             }
+            try? await Task.sleep(nanoseconds: 80_000_000)
         }
-
-        if state.playing != expected {
-            status = "电脑端没响应播放键：请在电脑上启动 v12_bridge.py（增强服务）"
-        }
+        return serverPlaying == expected
     }
 
     func next() {
@@ -286,8 +313,45 @@ final class PlayerService: ObservableObject {
         updateNowPlaying(state)
     }
 
+    /// 无极音量：界面跟手，网络侧 55ms 合并一次，只发最后一个值
+    func setVolumeContinuous(_ value: Double) {
+        let v = min(100, max(0, value))
+        volumeDragValue = v
+        state.volume = v
+        volumePending = v
+        startVolumeFlush()
+    }
+
+    /// 松手：立刻把最后的值补发一次
+    func endVolumeDrag() {
+        flushVolume()
+        volumeDragValue = nil
+    }
+
     func setVolume(_ value: Double) {
-        Task { await send("/api/volume", body: ["vol": min(100, max(0, value))]) }
+        setVolumeContinuous(value)
+        endVolumeDrag()
+    }
+
+    private func startVolumeFlush() {
+        guard volumeFlushTask == nil else { return }
+        volumeFlushTask = Task { [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: 55_000_000)
+                guard let self else { return }
+                guard self.volumePending != nil else {
+                    self.volumeFlushTask = nil
+                    return
+                }
+                self.flushVolume()
+            }
+        }
+    }
+
+    private func flushVolume() {
+        guard let v = volumePending else { return }
+        volumePending = nil
+        Task { await send("/api/volume", body: ["vol": v]) }
     }
 
     func toggleMute() {

@@ -46,6 +46,7 @@ struct ContentView: View {
     @State private var route: PlaylistRoute?
     @State private var searchText = ""
     @State private var heartPulse = false
+    @State private var volumeLocal: Double?
 
     private var st: PlayerState { service.state }
 
@@ -108,8 +109,9 @@ struct ContentView: View {
             LargeTitle(text: "正在播放", trailing: AnyView(settingsButton))
 
             VStack(spacing: 16) {
-                CoverArt(seed: st.song.isEmpty ? "未播放" : st.song,
-                         size: 248, symbol: "music.note", cornerRadius: 12)
+                CoverImage(url: st.cover,
+                           seed: st.song.isEmpty ? "未播放" : st.song,
+                           size: 248, symbol: "music.note", cornerRadius: 12)
                     .shadow(color: .black.opacity(0.55), radius: 24, y: 14)
                     .scaleEffect(st.playing ? 1.0 : 0.94)
                     .animation(.spring(response: 0.5, dampingFraction: 0.8), value: st.playing)
@@ -209,9 +211,7 @@ struct ContentView: View {
                             .contentTransition(.symbolEffect(.replace))
                     }
                 }
-                .frame(width: 76, height: 76)
-                .background(Color.white.opacity(0.10), in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                .glassCircle(diameter: 76)
             }
             .buttonStyle(.plain)
 
@@ -257,11 +257,22 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             Slider(
-                value: Binding(get: { st.volume }, set: { service.setVolume($0) }),
-                in: 0...100
+                value: Binding(
+                    get: { volumeLocal ?? st.volume },
+                    set: { v in
+                        volumeLocal = v
+                        service.setVolumeContinuous(v)
+                    }
+                ),
+                in: 0...100,
+                onEditingChanged: { editing in
+                    guard !editing else { return }
+                    service.endVolumeDrag()
+                    volumeLocal = nil
+                }
             )
             .tint(.white.opacity(0.6))
-            Text("\(Int(st.volume))")
+            Text("\(Int(volumeLocal ?? st.volume))")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.white.opacity(0.45))
                 .frame(width: 26, alignment: .trailing)
@@ -309,7 +320,7 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassSurface(radius: 16)
     }
 
     // MARK: - 新发现
@@ -370,7 +381,7 @@ struct ContentView: View {
                     .foregroundStyle(.white.opacity(0.35))
             }
             .padding(14)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glassSurface(radius: 16)
         }
         .buttonStyle(ScaleButtonStyle())
     }
@@ -399,7 +410,7 @@ struct ContentView: View {
                 Divider().overlay(Color.white.opacity(0.10))
                 rowCell(icon: "info.circle", title: "连接状态", trailing: service.status, action: nil)
             }
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .glassSurface(radius: 14)
 
             Text("最近播放")
                 .font(.headline)
@@ -408,6 +419,7 @@ struct ContentView: View {
                         subtitle: st.artist.isEmpty ? "—" : st.artist,
                         symbol: "music.note",
                         seed: st.song.isEmpty ? "空" : st.song,
+                        cover: st.cover,
                         route: nil)
         }
     }
@@ -443,7 +455,8 @@ struct ContentView: View {
         .disabled(action == nil)
     }
 
-    private func libraryTile(title: String, subtitle: String, symbol: String, seed: String, route: PlaylistRoute?) -> some View {
+    private func libraryTile(title: String, subtitle: String, symbol: String, seed: String,
+                             cover: String = "", route: PlaylistRoute?) -> some View {
         Button {
             if let route {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -451,7 +464,7 @@ struct ContentView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 7) {
-                CoverArt(seed: seed, size: 160, symbol: symbol)
+                CoverImage(url: cover, seed: seed, size: 160, symbol: symbol)
                 Text(title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white)
@@ -494,7 +507,7 @@ struct ContentView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .glassSurface(radius: 11)
 
             if service.searching {
                 HStack(spacing: 8) {
@@ -552,7 +565,7 @@ struct ContentView: View {
                         }
                     }
                 }
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .glassSurface(radius: 14)
             }
         }
     }
@@ -639,7 +652,11 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("版本 1.2 · 潇龙·听") {
+                Section("更换 App 图标") {
+                    AppIconPicker()
+                }
+
+                Section("版本 1.3 · 潇龙·听") {
                     Text("电脑端建议同时运行 server.py 和 v12_bridge.py（增强服务，8001 端口）。增强服务负责歌单曲目、单曲循环/随机切换，并在播放键被输入框抢走焦点时兜底。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
