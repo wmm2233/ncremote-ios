@@ -4,10 +4,13 @@ import SwiftUI
 final class AppModel: ObservableObject {
     let settings: AppSettings
     let service: PlayerService
+    let theme: Customization
 
     init() {
         let settings = AppSettings()
+        let theme = Customization()
         self.settings = settings
+        self.theme = theme
         self.service = PlayerService(settings: settings)
     }
 }
@@ -18,7 +21,7 @@ struct NCRemoteApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(service: model.service, settings: model.settings)
+            ContentView(service: model.service, settings: model.settings, theme: model.theme)
         }
     }
 }

@@ -11,11 +11,14 @@ final class LiveActivityController {
     private var lastPlaying = false
     private var lastUpdate = Date.distantPast
     private var currentBase = ""
+    private var lastCover = ""
+    private var lastLyric = ""
     private var currentToken = ""
 
     private init() {}
 
-    func sync(state: PlayerState, base: String, token: String, previous: PlayerState) {
+    func sync(state: PlayerState, base: String, token: String, previous: PlayerState,
+              coverB64: String = "", lyric: String = "") {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         guard !state.song.isEmpty, !base.isEmpty, !token.isEmpty else {
             end()
@@ -28,7 +31,9 @@ final class LiveActivityController {
             isPlaying: state.playing,
             elapsed: state.current,
             duration: state.total,
-            updatedAt: Date()
+            updatedAt: Date(),
+            coverB64: coverB64,
+            lyric: lyric
         )
 
         if activity == nil {
@@ -40,14 +45,17 @@ final class LiveActivityController {
         let serverChanged = base != currentBase || token != currentToken
         let songChanged = songKey != lastSongKey
         let playChanged = state.playing != lastPlaying
+        let metaChanged = coverB64 != lastCover || lyric != lastLyric
         let stale = Date().timeIntervalSince(lastUpdate) > 20
 
-        guard serverChanged || songChanged || playChanged || stale else { return }
+        guard serverChanged || songChanged || playChanged || metaChanged || stale else { return }
 
         lastSongKey = songKey
         lastPlaying = state.playing
         currentBase = base
         currentToken = token
+        lastCover = coverB64
+        lastLyric = lyric
         lastUpdate = Date()
 
         let target = activity
@@ -65,6 +73,8 @@ final class LiveActivityController {
             )
             lastSongKey = songKey
             lastPlaying = playing
+            lastCover = content.coverB64
+            lastLyric = content.lyric
             currentBase = base
             currentToken = token
             lastUpdate = Date()

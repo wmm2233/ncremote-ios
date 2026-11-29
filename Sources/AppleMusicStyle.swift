@@ -129,9 +129,10 @@ struct MiniPlayerBar: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .glassSurface(radius: 14)
+        .padding(.leading, 8)
+        .padding(.trailing, 14)
+        .padding(.vertical, 7)
+        .glassCapsule()
     }
 }
 
@@ -161,9 +162,9 @@ struct AMTabBar: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
-        .glassSurface(radius: 16)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .glassCapsule()
     }
 }
 

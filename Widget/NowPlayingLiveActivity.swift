@@ -1,7 +1,15 @@
 import ActivityKit
 import AppIntents
 import SwiftUI
+import UIKit
 import WidgetKit
+
+extension ActivityViewContext where Attributes == SongActivityAttributes {
+    var coverImage: UIImage? {
+        guard !state.coverB64.isEmpty, let data = Data(base64Encoded: state.coverB64) else { return nil }
+        return UIImage(data: data)
+    }
+}
 
 struct NowPlayingLiveActivity: Widget {
     var body: some WidgetConfiguration {
@@ -14,9 +22,7 @@ struct NowPlayingLiveActivity: Widget {
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 8) {
-                        Image(systemName: "music.note")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.pink)
+                        CoverThumb(context: context, size: 34)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(context.state.title)
                                 .font(.subheadline.weight(.semibold))
@@ -35,6 +41,12 @@ struct NowPlayingLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 8) {
+                        if !context.state.lyric.isEmpty {
+                            Text(context.state.lyric)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                         ProgressView(timerInterval: interval(context), countsDown: false)
                             .progressViewStyle(.linear)
                             .tint(.pink)
@@ -90,15 +102,36 @@ struct NowPlayingLiveActivity: Widget {
     }
 }
 
+struct CoverThumb: View {
+    let context: ActivityViewContext<SongActivityAttributes>
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let img = context.coverImage {
+                Image(uiImage: img).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(colors: [.pink.opacity(0.85), .purple.opacity(0.7)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note")
+                        .font(.system(size: size * 0.4, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size > 28 ? 8 : 5, style: .continuous))
+    }
+}
+
 struct LockScreenCard: View {
     let context: ActivityViewContext<SongActivityAttributes>
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: "music.note")
-                    .font(.headline)
-                    .foregroundStyle(.pink)
+                CoverThumb(context: context, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(context.state.title)
                         .font(.headline)
@@ -109,6 +142,12 @@ struct LockScreenCard: View {
                         .lineLimit(1)
                 }
                 Spacer()
+            }
+            if !context.state.lyric.isEmpty {
+                Text(context.state.lyric)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             ProgressView(timerInterval: {
                 let start = context.state.updatedAt.addingTimeInterval(-context.state.elapsed)

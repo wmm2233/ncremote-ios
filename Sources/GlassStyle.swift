@@ -40,7 +40,10 @@ extension View {
     func glassSurface(radius: CGFloat = 16) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            // 玻璃只画在背景层：之前把内容整体塞进 glassEffect，iOS 26 上偶发内部图标不渲染（资料库图标消失）
+            self.background {
+                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            }
         } else {
             self
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
@@ -70,6 +73,25 @@ extension View {
         self
             .background(Color.white.opacity(0.10), in: Circle())
             .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+        #endif
+    }
+
+
+    /// 胶囊玻璃（截图那种浮在壁纸上的胶囊）
+    @ViewBuilder
+    func glassCapsule() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+        }
+        #else
+        self
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
         #endif
     }
 
@@ -115,5 +137,28 @@ struct AuroraBackground: View {
         .animation(.easeInOut(duration: playing ? 6.0 : 10.0).repeatForever(autoreverses: true), value: drift)
         .ignoresSafeArea()
         .onAppear { drift = true }
+    }
+}
+
+/// 把多条玻璃合并成一个 GlassEffectContainer，iOS 26 才会真正「互相融合」
+struct GlassGroup: ViewModifier {
+    var spacing: CGFloat = 10
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    func glassGroup(spacing: CGFloat = 10) -> some View {
+        modifier(GlassGroup(spacing: spacing))
     }
 }

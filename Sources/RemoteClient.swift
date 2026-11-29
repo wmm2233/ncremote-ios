@@ -277,6 +277,11 @@ final class RemoteClient {
         return (try? await fetchMode()) ?? mode
     }
 
+    /// 把自定义图标送到电脑端保存（下次打包编进 App）
+    func uploadIcon(pngBase64: String) async throws {
+        try await send("/api/icon", body: ["png_b64": pngBase64])
+    }
+
     /// 备用播放/暂停：直接点客户端播放条上的按钮，不受搜索框焦点影响
     func forcePlayPause() async throws {
         guard let bridge, !bridge.isEmpty,

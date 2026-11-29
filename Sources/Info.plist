@@ -24,10 +24,6 @@
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
 		<dict>
-			<key>CFBundleIconFiles</key>
-			<array>
-				<string>AppIcon</string>
-			</array>
 			<key>CFBundleIconName</key>
 			<string>AppIcon</string>
 		</dict>
@@ -35,28 +31,16 @@
 		<dict>
 			<key>AltDark</key>
 			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>AppIconAltDark</string>
-				</array>
 				<key>CFBundleIconName</key>
 				<string>AppIconAltDark</string>
 			</dict>
 			<key>AltPink</key>
 			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>AppIconAltPink</string>
-				</array>
 				<key>CFBundleIconName</key>
 				<string>AppIconAltPink</string>
 			</dict>
 			<key>AltDoodle</key>
 			<dict>
-				<key>CFBundleIconFiles</key>
-				<array>
-					<string>AppIconAltDoodle</string>
-				</array>
 				<key>CFBundleIconName</key>
 				<string>AppIconAltDoodle</string>
 			</dict>

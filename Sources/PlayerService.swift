@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import MediaPlayer
 import SwiftUI
+import UIKit
 
 @MainActor
 final class AppSettings: ObservableObject {
@@ -57,6 +58,10 @@ final class PlayerService: ObservableObject {
     @Published var optimisticPlaying: Bool?
     /// 拖动音量时的本地值，松手清空
     @Published var volumeDragValue: Double?
+    /// 灵动岛用的小封面（96px JPEG base64）
+    @Published var coverTiny: String = ""
+    private var coverKey = ""
+    private var lastVolumeTouch = Date.distantPast
 
     let settings: AppSettings
     private var pollTask: Task<Void, Never>?
@@ -153,6 +158,9 @@ final class PlayerService: ObservableObject {
 
     private func apply(_ st: PlayerState) {
         var active = st
+        if Date().timeIntervalSince(lastVolumeTouch) < 1.2 {
+            active.volume = state.volume        // 拖动刚结束，别让服务端旧值把滑块拽回去
+        }
         serverPlaying = st.playing
         if let pending = optimisticPlaying {
             if st.playing == pending {
@@ -181,11 +189,14 @@ final class PlayerService: ObservableObject {
         }
 
         updateNowPlaying(active)
+        refreshCoverTiny(active)
         LiveActivityController.shared.sync(
             state: active,
             base: settings.base,
             token: settings.token,
-            previous: old
+            previous: old,
+            coverB64: coverTiny,
+            lyric: currentLyricText()
         )
     }
 
@@ -323,6 +334,7 @@ final class PlayerService: ObservableObject {
         volumeDragValue = v
         state.volume = v
         volumePending = v
+        lastVolumeTouch = Date()
         startVolumeFlush()
     }
 
@@ -330,6 +342,7 @@ final class PlayerService: ObservableObject {
     func endVolumeDrag() {
         flushVolume()
         volumeDragValue = nil
+        lastVolumeTouch = Date()
     }
 
     func setVolume(_ value: Double) {
@@ -491,6 +504,36 @@ final class PlayerService: ObservableObject {
         } catch {
             status = "指令失败：\(error.localizedDescription)"
         }
+    }
+
+    private func refreshCoverTiny(_ st: PlayerState) {
+        guard st.cover != coverKey else { return }
+        coverKey = st.cover
+        coverTiny = ""
+        guard !st.cover.isEmpty, let url = URL(string: st.cover) else { return }
+        Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data),
+                  let small = image.ncResized(side: 96),
+                  let jpg = small.jpegData(compressionQuality: 0.5) else { return }
+            await MainActor.run { self?.coverTiny = jpg.base64EncodedString() }
+        }
+    }
+
+    func uploadCustomIcon(_ image: UIImage) async -> Bool {
+        guard let jpg = image.jpegData(compressionQuality: 0.95) else { return false }
+        do {
+            try await client.uploadIcon(pngBase64: jpg.base64EncodedString())
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 当前歌词那一行（灵动岛/锁屏用）
+    func currentLyricText() -> String {
+        guard let idx = currentLyricIndex(), idx < lyrics.count else { return "" }
+        return lyrics[idx].text
     }
 
     /// 当前歌词高亮行

@@ -39,6 +39,7 @@ struct PlaylistRoute: Identifiable, Hashable {
 struct ContentView: View {
     @ObservedObject var service: PlayerService
     @ObservedObject var settings: AppSettings
+    @ObservedObject var theme: Customization
 
     @State private var showSettings = false
     @State private var dragValue: Double?
@@ -52,7 +53,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.black.ignoresSafeArea()
+            AppBackground(theme: theme, playing: st.playing)
 
             ScrollView {
                 VStack(spacing: 18) {
@@ -69,19 +70,20 @@ struct ContentView: View {
             .scrollIndicators(.hidden)
             .animation(.easeInOut(duration: 0.22), value: tab)
 
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 MiniPlayerBar(service: service) {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = .home }
                 }
                 AMTabBar(tab: $tab)
             }
+            .glassGroup(spacing: 10)
             .padding(.horizontal, 12)
-            .padding(.bottom, 4)
+            .padding(.bottom, 2)
         }
-        .background(Color.black)
+        .background(theme.wallpaper == nil ? Color.black : Color.clear)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
-            SettingsView(settings: settings, service: service)
+            SettingsView(settings: settings, service: service, theme: theme)
         }
         .sheet(item: $route) { r in
             PlaylistSheet(service: service,
@@ -608,6 +610,7 @@ struct RowHighlightStyle: ButtonStyle {
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var service: PlayerService
+    @ObservedObject var theme: Customization
     @Environment(\.dismiss) private var dismiss
 
     @State private var addressField = ""
@@ -652,12 +655,20 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("自定义壁纸") {
+                    WallpaperPicker(theme: theme)
+                }
+
+                Section("自定义 App 图标") {
+                    CustomIconPicker(service: service)
+                }
+
                 Section("更换 App 图标") {
                     AppIconPicker()
                 }
 
-                Section("版本 1.3 · 潇龙·听") {
-                    Text("电脑端建议同时运行 server.py 和 v12_bridge.py（增强服务，8001 端口）。增强服务负责歌单曲目、单曲循环/随机切换，并在播放键被输入框抢走焦点时兜底。")
+                Section("版本 1.5 · 潇龙·听") {
+                    Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。灵动岛显示封面和当前歌词。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
