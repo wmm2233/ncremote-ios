@@ -149,7 +149,6 @@ struct MiniPlayerBar: View {
 /// 底部页签栏
 struct AMTabBar: View {
     @Binding var tab: RemoteTab
-    @Namespace private var tabNS
 
     var body: some View {
         HStack(spacing: 2) {
@@ -162,7 +161,6 @@ struct AMTabBar: View {
                         if tab == item {
                             Capsule()
                                 .fill(Color.white.opacity(0.10))
-                                .matchedGeometryEffect(id: "tabSelection", in: tabNS)
                         }
 
                         VStack(spacing: 3) {
@@ -190,7 +188,6 @@ struct AMTabBar: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: tab)
         .glassCapsule()
     }
 }

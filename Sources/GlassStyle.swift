@@ -95,12 +95,15 @@ extension View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             self.background {
-                ZStack {
-                    Capsule()
-                        .fill(Color.black.opacity(0.34))
-                    Capsule()
-                        .fill(Color.clear)
-                        .glassEffect(.regular, in: Capsule())
+                GeometryReader { geo in
+                    ZStack {
+                        Capsule()
+                            .fill(Color.black.opacity(0.30))
+                        Capsule()
+                            .fill(Color.clear)
+                            .glassEffect(.regular, in: Capsule())
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
                 .allowsHitTesting(false)
             }
@@ -244,13 +247,6 @@ struct LiquidPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
-            .overlay {
-                if glow {
-                    Circle()
-                        .strokeBorder(Color.white.opacity(configuration.isPressed ? 0.30 : 0), lineWidth: 1.2)
-                        .scaleEffect(configuration.isPressed ? 1.03 : 1)
-                }
-            }
             .animation(.spring(response: 0.30, dampingFraction: 0.62), value: configuration.isPressed)
     }
 }

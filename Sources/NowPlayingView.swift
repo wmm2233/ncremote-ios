@@ -85,7 +85,7 @@ struct SyncedLyricsView: View {
 struct NowPlayingView: View {
     @ObservedObject var service: PlayerService
     @ObservedObject var theme: Customization
-    @Environment(\.dismiss) private var dismiss
+    var onClose: () -> Void
 
     @State private var dragValue: Double?
     @State private var volumeLocal: Double?
@@ -138,7 +138,7 @@ struct NowPlayingView: View {
     private var header: some View {
         HStack {
             Button {
-                dismiss()
+                onClose()
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 16, weight: .bold))

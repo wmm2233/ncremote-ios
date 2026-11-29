@@ -53,6 +53,44 @@ struct ContentView: View {
     private var st: PlayerState { service.state }
 
     var body: some View {
+        Group {
+            if showPlayer {
+                NowPlayingView(service: service, theme: theme) {
+                    withAnimation(.easeInOut(duration: 0.22)) { showPlayer = false }
+                }
+                .transition(.opacity)
+            } else {
+                mainContent
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.22), value: showPlayer)
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $showSettings) {
+            SettingsView(settings: settings, service: service, theme: theme)
+        }
+        .sheet(item: $route) { r in
+            PlaylistSheet(service: service,
+                          key: r.key,
+                          title: r.title,
+                          subtitle: r.subtitle,
+                          accent: r.key == "liked"
+                            ? [Color(red: 0.96, green: 0.20, blue: 0.44), Color(red: 0.62, green: 0.16, blue: 0.86)]
+                            : [Color(red: 1.0, green: 0.42, blue: 0.34), Color(red: 0.93, green: 0.15, blue: 0.30)])
+        }
+        .task {
+            if settings.base.isEmpty || settings.token.isEmpty {
+                showSettings = true
+            } else {
+                service.start()
+                service.refreshMode()
+            }
+        }
+    }
+
+    /// 主界面。和播放页做整页切换，不用 sheet / fullScreenCover：
+    /// 系统弹层会把玻璃层一起缩放，iOS 26 上会留下巨大的胶囊残影。
+    private var mainContent: some View {
         ZStack(alignment: .bottom) {
             ScrollView {
                 VStack(spacing: 18) {
@@ -81,30 +119,6 @@ struct ContentView: View {
         // 会把整个 ZStack 撑到安全区外，标题被顶到状态栏、玻璃层也会跑位。
         .background {
             AppBackground(theme: theme, playing: st.playing)
-        }
-        .preferredColorScheme(.dark)
-        .sheet(isPresented: $showSettings) {
-            SettingsView(settings: settings, service: service, theme: theme)
-        }
-        .fullScreenCover(isPresented: $showPlayer) {
-            NowPlayingView(service: service, theme: theme)
-        }
-        .sheet(item: $route) { r in
-            PlaylistSheet(service: service,
-                          key: r.key,
-                          title: r.title,
-                          subtitle: r.subtitle,
-                          accent: r.key == "liked"
-                            ? [Color(red: 0.96, green: 0.20, blue: 0.44), Color(red: 0.62, green: 0.16, blue: 0.86)]
-                            : [Color(red: 1.0, green: 0.42, blue: 0.34), Color(red: 0.93, green: 0.15, blue: 0.30)])
-        }
-        .task {
-            if settings.base.isEmpty || settings.token.isEmpty {
-                showSettings = true
-            } else {
-                service.start()
-                service.refreshMode()
-            }
         }
     }
 
@@ -656,7 +670,7 @@ struct SettingsView: View {
                     AppIconPicker()
                 }
 
-                Section("版本 2.1 · 潇龙·听") {
+                Section("版本 2.2 · 潇龙·听") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。界面已按 iOS 26 官方 Liquid Glass 接口适配。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
