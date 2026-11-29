@@ -61,7 +61,12 @@ final class PlayerService: ObservableObject {
     /// 灵动岛用的小封面（96px JPEG base64）
     @Published var coverTiny: String = ""
     private var coverKey = ""
-    private var lastVolumeTouch = Date.distantPast
+    /// 音量目标值：在电脑端确认之前一直压住服务端回传的旧值，避免滑杆乱跳
+    private var volumeTarget: Double?
+    private var volumeHoldUntil = Date.distantPast
+    /// 系统“正在播放”卡片 / 灵动岛的封面
+    private var artworkKey = ""
+    private var artworkImage: UIImage?
 
     let settings: AppSettings
     private var pollTask: Task<Void, Never>?
@@ -158,8 +163,13 @@ final class PlayerService: ObservableObject {
 
     private func apply(_ st: PlayerState) {
         var active = st
-        if Date().timeIntervalSince(lastVolumeTouch) < 1.2 {
-            active.volume = state.volume        // 拖动刚结束，别让服务端旧值把滑块拽回去
+        // 音量：松手后服务端可能还要一两拍才追上；在确认之前一直显示本地目标值，
+        // 否则 320ms 的轮询会把滑杆拽回旧位置，看起来就是“音量乱跳”。
+        if let target = volumeTarget {
+            active.volume = target
+            if abs(st.volume - target) < 0.5 || Date() > volumeHoldUntil {
+                volumeTarget = nil
+            }
         }
         serverPlaying = st.playing
         if let pending = optimisticPlaying {
@@ -201,8 +211,42 @@ final class PlayerService: ObservableObject {
         info[MPMediaItemPropertyPlaybackDuration] = st.total
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = st.current
         info[MPNowPlayingInfoPropertyPlaybackRate] = st.playing ? 1.0 : 0.0
+        if let artwork = artworkImage {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = st.playing ? .playing : .paused
+        refreshArtwork(st.cover)
+    }
+
+    /// 系统媒体卡片（锁屏 / 灵动岛）不会自己根据 URL 拉封面，必须显式塞 artwork。
+    /// 这里按封面 URL 缓存，避免 320ms 轮询重复下载。
+    private func refreshArtwork(_ urlString: String) {
+        guard urlString != artworkKey else { return }
+        artworkKey = urlString
+
+        guard !urlString.isEmpty, let url = URL(string: urlString) else {
+            artworkImage = nil
+            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            info.removeValue(forKey: MPMediaItemPropertyArtwork)
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            return
+        }
+
+        Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data) else {
+                self?.artworkKey = ""
+                return
+            }
+            guard let self, self.artworkKey == urlString else { return }
+            self.artworkImage = image
+            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            info[MPMediaItemPropertyTitle] = self.state.song
+            info[MPMediaItemPropertyArtist] = self.state.artist
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        }
     }
 
     // MARK: - 遥控指令
@@ -320,13 +364,15 @@ final class PlayerService: ObservableObject {
         updateNowPlaying(state)
     }
 
-    /// 无极音量：界面跟手，网络侧 55ms 合并一次，只发最后一个值
+    /// 无极音量：界面跟手，网络侧 40ms 合并一次，只发最后一个值。
+    /// 目标值会一直保留到电脑端回传的值追上为止（最多 4 秒）。
     func setVolumeContinuous(_ value: Double) {
         let v = min(100, max(0, value))
         volumeDragValue = v
         state.volume = v
         volumePending = v
-        lastVolumeTouch = Date()
+        volumeTarget = v
+        volumeHoldUntil = Date().addingTimeInterval(4)
         startVolumeFlush()
     }
 
@@ -334,7 +380,9 @@ final class PlayerService: ObservableObject {
     func endVolumeDrag() {
         flushVolume()
         volumeDragValue = nil
-        lastVolumeTouch = Date()
+        if volumeTarget != nil {
+            volumeHoldUntil = Date().addingTimeInterval(4)
+        }
     }
 
     func setVolume(_ value: Double) {

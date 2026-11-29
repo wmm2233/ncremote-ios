@@ -3,6 +3,17 @@
 用 iPhone 的锁屏、控制中心、AirPods 媒体键控制电脑上的网易云音乐。
 电脑端复用 `server.py` / `tools/v12_bridge.py`，不需要改服务端。
 
+## v1.9 修了什么
+
+- **自定义壁纸后的界面错位**：背景改成 `.background`，不再作为 `ZStack` 子视图参与布局；
+  壁纸用 `GeometryReader` 精确裁切。标题不再被顶到状态栏，右上角也不会再出现巨大的玻璃块。
+- **液态玻璃发灰/糊字**：去掉会改变玻璃层级的 `GlassEffectContainer` 包裹，底部两条玻璃
+  各自使用官方 `.glassEffect`；玻璃下垫一层淡黑、提高次要文字对比度，深色壁纸下也清楚。
+- **灵动岛/锁屏封面不显示**：给 `MPNowPlayingInfoCenter` 补上
+  `MPMediaItemPropertyArtwork`，按封面 URL 缓存，320ms 轮询不会重复下载。
+- **调音量乱跳**：松手后保留本地音量目标值，直到电脑端回传的值追上（最多 4 秒），
+  轮询不再把滑杆拽回旧位置。
+
 ## v1.8 修了什么
 
 - **修好「改不了图标」**：iOS 26 对备用图标采用严格名称解析，`setAlternateIconName`
@@ -18,8 +29,7 @@
   - 壁纸原子写入，透明度/模糊度实时预览，模糊在后台预渲染；
   - 增加「恢复默认背景」。
 - **官方 Liquid Glass**：按 Apple 文档使用
-  `View.glassEffect(_:in:)`、`GlassEffectContainer(spacing:)`、`Glass.interactive()`，
-  底部迷你播放条与页签栏放进同一个 `GlassEffectContainer`，玻璃可融合；
+  `View.glassEffect(_:in:)`、`Glass.interactive()`，
   低版本 iOS 自动回落到 `ultraThinMaterial`。
 
 ## 目录结构

@@ -94,7 +94,7 @@ struct MiniPlayerBar: View {
                             .lineLimit(1)
                         Text(st.artist.isEmpty ? service.status : st.artist)
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(.white.opacity(0.72))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -154,7 +154,7 @@ struct AMTabBar: View {
                         Text(item.rawValue)
                             .font(.system(size: 10, weight: .medium))
                     }
-                    .foregroundStyle(tab == item ? Color.amAccent : Color.white.opacity(0.55))
+                    .foregroundStyle(tab == item ? Color.amAccent : Color.white.opacity(0.72))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                     .contentShape(Rectangle())   // 扩大点击热区，避免只有图标文字能点

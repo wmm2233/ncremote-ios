@@ -88,25 +88,32 @@ extension View {
         #endif
     }
 
-    /// 胶囊玻璃：只把玻璃画在背景层，避免拦截底部按钮的触摸
+    /// 胶囊玻璃：只把玻璃画在背景层，避免拦截底部按钮的触摸。
+    /// 玻璃下面垫一层很淡的黑色，深色壁纸下文字/图标才不会糊成一片。
     @ViewBuilder
     func glassCapsule() -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             self.background {
-                Capsule()
-                    .fill(Color.clear)
-                    .glassEffect(.regular, in: Capsule())
-                    .allowsHitTesting(false)
+                ZStack {
+                    Capsule()
+                        .fill(Color.black.opacity(0.22))
+                    Capsule()
+                        .fill(Color.clear)
+                        .glassEffect(.regular, in: Capsule())
+                }
+                .allowsHitTesting(false)
             }
         } else {
             self
                 .background(.ultraThinMaterial, in: Capsule())
+                .background(Capsule().fill(Color.black.opacity(0.18)))
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
         }
         #else
         self
             .background(.ultraThinMaterial, in: Capsule())
+            .background(Capsule().fill(Color.black.opacity(0.18)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
         #endif
     }

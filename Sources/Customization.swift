@@ -141,24 +141,28 @@ final class Customization: ObservableObject {
     }
 }
 
-/// 背景：自定义壁纸（已预渲染）+ 没壁纸时回落到深色渐变
+/// 背景：自定义壁纸（已预渲染）+ 没壁纸时回落到深色渐变。
+/// 用 GeometryReader 给出精确尺寸，再 clip，避免图片的固有比例反过来影响页面布局。
 struct AppBackground: View {
     @ObservedObject var theme: Customization
     var playing: Bool
 
     var body: some View {
-        ZStack {
-            Color.black
-            if let img = theme.display {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .opacity(theme.wallOpacity)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            } else {
-                AuroraBackground(playing: playing)
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                if let img = theme.display {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .opacity(theme.wallOpacity)
+                } else {
+                    AuroraBackground(playing: playing)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)

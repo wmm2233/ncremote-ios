@@ -53,8 +53,6 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            AppBackground(theme: theme, playing: st.playing)
-
             ScrollView {
                 VStack(spacing: 18) {
                     switch tab {
@@ -69,18 +67,20 @@ struct ContentView: View {
             }
             .scrollIndicators(.hidden)
 
-            GlassGroup(spacing: 18) {
-                VStack(spacing: 10) {
-                    MiniPlayerBar(service: service) {
-                        tab = .home
-                    }
-                    AMTabBar(tab: $tab)
+            VStack(spacing: 10) {
+                MiniPlayerBar(service: service) {
+                    tab = .home
                 }
+                AMTabBar(tab: $tab)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 2)
         }
-        .background(theme.display == nil ? Color.black : Color.clear)
+        // 背景只作为 background，不能作为 ZStack 的子视图：否则 ignoresSafeArea 的图片
+        // 会把整个 ZStack 撑到安全区外，标题被顶到状态栏、玻璃层也会跑位。
+        .background {
+            AppBackground(theme: theme, playing: st.playing)
+        }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
             SettingsView(settings: settings, service: service, theme: theme)
@@ -148,8 +148,12 @@ struct ContentView: View {
                 .foregroundStyle(Color.amAccent)
                 .frame(width: 38, height: 38)
                 .background(Color.white.opacity(0.08), in: Circle())
+                .clipShape(Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("设置")
     }
 
     private var progressBlock: some View {
@@ -664,7 +668,7 @@ struct SettingsView: View {
                     AppIconPicker()
                 }
 
-                Section("版本 1.8 · 潇龙·听") {
+                Section("版本 1.9 · 潇龙·听") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。界面已按 iOS 26 官方 Liquid Glass 接口适配。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
