@@ -144,6 +144,7 @@ struct AuroraBackground: View {
 struct GlassGroup: ViewModifier {
     var spacing: CGFloat = 10
 
+    @ViewBuilder
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
