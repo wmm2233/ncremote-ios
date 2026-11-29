@@ -654,18 +654,15 @@ struct SettingsView: View {
                 }
 
                 Section("自定义壁纸") {
+                    WallpaperPreview(theme: theme)
                     WallpaperPicker(theme: theme)
-                }
-
-                Section("自定义 App 图标") {
-                    CustomIconPicker(service: service)
                 }
 
                 Section("更换 App 图标") {
                     AppIconPicker()
                 }
 
-                Section("版本 1.5 · 潇龙·听") {
+                Section("版本 1.7 · 潇龙·听") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。灵动岛显示封面和当前歌词。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

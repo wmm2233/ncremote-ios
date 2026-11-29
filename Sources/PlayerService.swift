@@ -190,14 +190,6 @@ final class PlayerService: ObservableObject {
 
         updateNowPlaying(active)
         refreshCoverTiny(active)
-        LiveActivityController.shared.sync(
-            state: active,
-            base: settings.base,
-            token: settings.token,
-            previous: old,
-            coverB64: coverTiny,
-            lyric: currentLyricText()
-        )
     }
 
     private func updateNowPlaying(_ st: PlayerState) {
@@ -519,15 +511,6 @@ final class PlayerService: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.coverTiny = jpg.base64EncodedString()
-                // 封面是异步拿到的，到了要再推一次，不然灵动岛一直是占位图
-                LiveActivityController.shared.sync(
-                    state: self.state,
-                    base: self.settings.base,
-                    token: self.settings.token,
-                    previous: self.state,
-                    coverB64: self.coverTiny,
-                    lyric: self.currentLyricText()
-                )
             }
         }
     }

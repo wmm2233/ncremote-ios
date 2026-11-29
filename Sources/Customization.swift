@@ -228,55 +228,32 @@ struct WallpaperPicker: View {
     }
 }
 
-/// 设置页：自定义 App 图标（选图 → 本地预览 → 传到电脑端，下次打包编进 App）
-struct CustomIconPicker: View {
-    @ObservedObject var service: PlayerService
-    @State private var item: PhotosPickerItem?
-    @State private var preview: UIImage?
-    @State private var message = ""
+/// 壁纸效果预览：一张小样 + 一条玻璃胶囊，拖动滑杆能立刻看到变化
+struct WallpaperPreview: View {
+    @ObservedObject var theme: Customization
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Group {
-                    if let preview {
-                        Image(uiImage: preview).resizable().scaledToFill()
-                    } else {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                            .overlay(Image(systemName: "app.badge").foregroundStyle(.white.opacity(0.5)))
-                    }
-                }
-                .frame(width: 62, height: 62)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                PhotosPicker(selection: $item, matching: .images) {
-                    Label("选择自定义图标", systemImage: "photo.badge.plus")
-                        .font(.subheadline)
-                }
-                Spacer(minLength: 0)
+        ZStack {
+            Color.black
+            if let img = theme.display {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .opacity(theme.wallOpacity)
             }
-
-            Text(message.isEmpty
-                 ? "iOS 只能切换到安装包里已有的图标：选好图会传到电脑端，下次打包自动应用。"
-                 : message)
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.45))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, 2)
-        .onChange(of: item) { _, newValue in
-            guard let newValue else { return }
-            Task {
-                guard let data = try? await newValue.loadTransferable(type: Data.self),
-                      let img = UIImage(data: data),
-                      let square = img.ncResized(side: 1024) else { return }
-                preview = square
-                let ok = await service.uploadCustomIcon(square)
-                message = ok
-                    ? "已传到电脑端，下次打包会把它编成可选图标。"
-                    : "上传失败：请确认电脑端服务和网络都正常。"
+            HStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white.opacity(0.06))
+                    .frame(height: 54)
+                    .overlay(HStack {
+                        Image(systemName: "music.note").font(.caption)
+                        Text("潇龙·听 预览").font(.caption.weight(.medium))
+                    }.foregroundStyle(.white.opacity(0.85)))
+                    .padding(.horizontal, 10)
             }
         }
+        .frame(height: 120)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
     }
 }

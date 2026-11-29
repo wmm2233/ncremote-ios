@@ -58,10 +58,6 @@
 	<array>
 		<string>audio</string>
 	</array>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
-	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
-	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>需要访问局域网内运行遥控服务的电脑。</string>
 	<key>NSAppTransportSecurity</key>
