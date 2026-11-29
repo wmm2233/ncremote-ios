@@ -24,10 +24,12 @@ struct PlayerState: Decodable, Equatable {
     var muted: Bool = false
     var liked: Bool = false
     var cover: String = ""
+    var lyricsRev: Int = -1
     var lyrics: [LyricLine]?
 
     enum CodingKeys: String, CodingKey {
         case song, artist, current, total, playing, connected, loading, volume, muted, liked, cover, lyrics
+        case lyricsRev = "lyrics_rev"
     }
 
     init() {}
@@ -45,6 +47,7 @@ struct PlayerState: Decodable, Equatable {
         muted = (try? c.decode(Bool.self, forKey: .muted)) ?? false
         liked = (try? c.decode(Bool.self, forKey: .liked)) ?? false
         cover = (try? c.decodeIfPresent(String.self, forKey: .cover)) ?? ""
+        lyricsRev = (try? c.decodeIfPresent(Int.self, forKey: .lyricsRev)) ?? -1
         lyrics = try? c.decodeIfPresent([LyricLine].self, forKey: .lyrics)
     }
 }
@@ -165,8 +168,8 @@ final class RemoteClient {
         return data
     }
 
-    func fetchState() async throws -> PlayerState {
-        guard let req = request(path: "/api/state") else { throw RemoteError.badURL }
+    func fetchState(rev: Int = -1) async throws -> PlayerState {
+        guard let req = request(path: "/api/state?rev=\(rev)") else { throw RemoteError.badURL }
         let data = try await data(for: req)
         return try JSONDecoder().decode(PlayerState.self, from: data)
     }

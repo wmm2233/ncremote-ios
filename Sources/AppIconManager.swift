@@ -16,7 +16,8 @@ enum AppIcons {
     static let options: [Option] = [
         Option(key: "", title: "紫夜 · 默认", preview: "IconPreviewDefault"),
         Option(key: "AltDark", title: "暗金", preview: "IconPreviewDark"),
-        Option(key: "AltPink", title: "粉霞", preview: "IconPreviewPink")
+        Option(key: "AltPink", title: "粉霞", preview: "IconPreviewPink"),
+        Option(key: "AltDoodle", title: "手绘原稿", preview: "IconPreviewDoodle")
     ]
 
     static var currentKey: String {

@@ -99,7 +99,7 @@ final class PlayerService: ObservableObject {
         pollTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 await self.refresh()
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(nanoseconds: 320_000_000)
             }
         }
     }
@@ -139,9 +139,12 @@ final class PlayerService: ObservableObject {
 
     // MARK: - 状态拉取
 
+    /// 当前歌词版本号，用于让服务端跳过没变化的歌词（省一半以上流量与解析时间）
+    private var lyricsRev: Int = -1
+
     func refresh() async {
         do {
-            let st = try await client.fetchState()
+            let st = try await client.fetchState(rev: lyricsRev)
             apply(st)
         } catch {
             status = "连不上电脑端（\(error.localizedDescription)）"
@@ -162,6 +165,7 @@ final class PlayerService: ObservableObject {
         if active != old {
             state = active
         }
+        if active.lyricsRev >= 0 { lyricsRev = active.lyricsRev }
         let newStatus = active.connected ? "已连接 · \(active.playing ? "播放中" : "已暂停")" : "电脑端未连上网易云"
         if newStatus != status {
             status = newStatus
@@ -265,7 +269,7 @@ final class PlayerService: ObservableObject {
         status = "已发送播放指令…"
 
         await send("/api/playpause")
-        if await waitForPlaying(expected, within: 0.45) { return }
+        if await waitForPlaying(expected, within: 0.3) { return }
 
         // 第一枪没落地：再补一枪（服务端三层兜底通常这时就成）
         await send("/api/playpause")
@@ -337,7 +341,7 @@ final class PlayerService: ObservableObject {
         guard volumeFlushTask == nil else { return }
         volumeFlushTask = Task { [weak self] in
             while true {
-                try? await Task.sleep(nanoseconds: 55_000_000)
+                try? await Task.sleep(nanoseconds: 40_000_000)
                 guard let self else { return }
                 guard self.volumePending != nil else {
                     self.volumeFlushTask = nil

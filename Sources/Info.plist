@@ -51,6 +51,15 @@
 				<key>CFBundleIconName</key>
 				<string>AppIconAltPink</string>
 			</dict>
+			<key>AltDoodle</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconAltDoodle</string>
+				</array>
+				<key>CFBundleIconName</key>
+				<string>AppIconAltDoodle</string>
+			</dict>
 		</dict>
 	</dict>
 	<key>LSRequiresIPhoneOS</key>
