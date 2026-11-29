@@ -68,11 +68,10 @@ struct ContentView: View {
                 .padding(.bottom, 132)
             }
             .scrollIndicators(.hidden)
-            .animation(.easeInOut(duration: 0.22), value: tab)
 
             VStack(spacing: 10) {
                 MiniPlayerBar(service: service) {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = .home }
+                    tab = .home
                 }
                 AMTabBar(tab: $tab)
             }

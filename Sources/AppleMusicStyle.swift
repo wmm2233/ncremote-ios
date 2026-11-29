@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Apple Music 风格的封面占位：用歌名/歌单名生成稳定渐变 + 音符
 struct CoverArt: View {
@@ -144,10 +145,8 @@ struct AMTabBar: View {
         HStack(spacing: 0) {
             ForEach(RemoteTab.allCases) { item in
                 Button {
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                    withAnimation(.spring(response: 0.33, dampingFraction: 0.85)) {
-                        tab = item
-                    }
+                    Haptics.tap()
+                    tab = item          // 不加动画：整页重建 + 动画叠加就是你说的“点了半天才切”
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: tab == item ? item.selectedIcon : item.icon)
@@ -158,6 +157,7 @@ struct AMTabBar: View {
                     .foregroundStyle(tab == item ? Color.amAccent : Color.white.opacity(0.55))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
+                    .contentShape(Rectangle())   // 扩大点击热区，避免只有图标文字能点
                 }
                 .buttonStyle(.plain)
             }
@@ -189,5 +189,14 @@ struct LargeTitle: View {
         }
         .padding(.top, 6)
         .padding(.bottom, 2)
+    }
+}
+
+/// 共用一个触感引擎，别每次点击都新建
+enum Haptics {
+    private static let soft = UIImpactFeedbackGenerator(style: .soft)
+    static func tap() {
+        soft.prepare()
+        soft.impactOccurred(intensity: 0.7)
     }
 }

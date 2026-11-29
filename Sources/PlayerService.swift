@@ -516,7 +516,19 @@ final class PlayerService: ObservableObject {
                   let image = UIImage(data: data),
                   let small = image.ncResized(side: 96),
                   let jpg = small.jpegData(compressionQuality: 0.5) else { return }
-            await MainActor.run { self?.coverTiny = jpg.base64EncodedString() }
+            await MainActor.run {
+                guard let self else { return }
+                self.coverTiny = jpg.base64EncodedString()
+                // 封面是异步拿到的，到了要再推一次，不然灵动岛一直是占位图
+                LiveActivityController.shared.sync(
+                    state: self.state,
+                    base: self.settings.base,
+                    token: self.settings.token,
+                    previous: self.state,
+                    coverB64: self.coverTiny,
+                    lyric: self.currentLyricText()
+                )
+            }
         }
     }
 

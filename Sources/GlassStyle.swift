@@ -82,7 +82,10 @@ extension View {
     func glassCapsule() -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular.interactive(), in: Capsule())
+            // 只把玻璃画在背景层：挂在内容上会拦截触摸，底部按钮就点不动了
+            self.background {
+                Color.clear.glassEffect(.regular, in: Capsule())
+            }
         } else {
             self
                 .background(.ultraThinMaterial, in: Capsule())
