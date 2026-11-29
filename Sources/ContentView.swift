@@ -656,7 +656,7 @@ struct SettingsView: View {
                     AppIconPicker()
                 }
 
-                Section("版本 2.0 · 潇龙·听") {
+                Section("版本 2.1 · 潇龙·听") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。界面已按 iOS 26 官方 Liquid Glass 接口适配。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

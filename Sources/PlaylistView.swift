@@ -116,7 +116,7 @@ struct PlaylistSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassCard()
         } else {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(service.tracks) { item in
                     let isCurrent = st.song == item.title
                     Button {
@@ -166,6 +166,12 @@ struct PlaylistSheet: View {
                         Divider().overlay(Color.white.opacity(0.07)).padding(.leading, 58)
                     }
                 }
+
+                Text("已加载全部 \(service.tracks.count) 首")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.35))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
             }
             .glassCard(padding: 8)
         }

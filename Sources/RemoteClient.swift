@@ -229,15 +229,15 @@ final class RemoteClient {
 
     // MARK: - v1.2 新增：歌单曲目 / 点单首播放 / 播放模式
 
-    /// 读取歌单曲目列表（增强服务提供；主服务若也实现了则直接可用）
+    /// 读取歌单曲目列表（full=1 让电脑端把懒加载的行滚完，返回完整歌单）
     func fetchTracks(key: String) async throws -> [TrackItem] {
         let k = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
         if let bridge, !bridge.isEmpty,
-           let req = request(path: "/api/playlist/tracks?key=\(k)", on: bridge, timeout: 25),
+           let req = request(path: "/api/playlist/tracks?key=\(k)&full=1", on: bridge, timeout: 55),
            let data = try? await data(for: req) {
             return try decodeTracks(data)
         }
-        guard let req = request(path: "/api/playlist/tracks?key=\(k)", timeout: 25) else {
+        guard let req = request(path: "/api/playlist/tracks?key=\(k)&full=1", timeout: 55) else {
             throw RemoteError.badURL
         }
         return try decodeTracks(try await data(for: req))
@@ -254,9 +254,9 @@ final class RemoteClient {
         return w.items ?? []
     }
 
-    /// 播放歌单里第 index 首（单独点播）
-    func playTrack(key: String, index: Int) async throws {
-        try await sendPreferBridge("/api/play", body: ["key": key, "i": index])
+    /// 播放歌单里第 index 首（单独点播）；带上歌名/歌手，列表是虚拟滚动时也能点中
+    func playTrack(key: String, index: Int, title: String = "", artist: String = "") async throws {
+        try await sendPreferBridge("/api/play", body: ["key": key, "i": index, "title": title, "artist": artist])
     }
 
     /// 读取当前播放模式（增强服务没起来时自动回落主服务，避免整条链路断掉）

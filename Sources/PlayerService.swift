@@ -515,7 +515,7 @@ final class PlayerService: ObservableObject {
         Task {
             status = "正在播放《\(item.title)》…"
             do {
-                try await client.playTrack(key: tracksKey, index: item.i)
+                try await client.playTrack(key: tracksKey, index: item.i, title: item.title, artist: item.artist)
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 await refresh()
             } catch {

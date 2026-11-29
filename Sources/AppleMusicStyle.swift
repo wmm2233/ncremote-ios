@@ -52,10 +52,19 @@ struct CoverImage: View {
 
     private var radius: CGFloat { cornerRadius ?? (size > 60 ? 12 : 6) }
 
+    /// 歌单接口给的是 36×36 缩略图，显示大一点会糊；把 thumbnail 参数换大
+    private var imageURL: URL? {
+        var raw = url
+        if raw.contains("thumbnail=36y36") {
+            raw = raw.replacingOccurrences(of: "thumbnail=36y36", with: "thumbnail=180y180")
+        }
+        return URL(string: raw)
+    }
+
     var body: some View {
         ZStack {
             CoverArt(seed: seed.isEmpty ? "空" : seed, size: size, symbol: symbol, cornerRadius: cornerRadius)
-            if let u = URL(string: url), !url.isEmpty {
+            if let u = imageURL {
                 AsyncImage(url: u, transaction: Transaction(animation: .easeOut(duration: 0.18))) { phase in
                     if case .success(let image) = phase {
                         image.resizable().aspectRatio(contentMode: .fill)

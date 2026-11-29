@@ -97,7 +97,7 @@ extension View {
             self.background {
                 ZStack {
                     Capsule()
-                        .fill(Color.black.opacity(0.22))
+                        .fill(Color.black.opacity(0.34))
                     Capsule()
                         .fill(Color.clear)
                         .glassEffect(.regular, in: Capsule())
@@ -107,13 +107,13 @@ extension View {
         } else {
             self
                 .background(.ultraThinMaterial, in: Capsule())
-                .background(Capsule().fill(Color.black.opacity(0.18)))
+                .background(Capsule().fill(Color.black.opacity(0.28)))
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
         }
         #else
         self
             .background(.ultraThinMaterial, in: Capsule())
-            .background(Capsule().fill(Color.black.opacity(0.18)))
+            .background(Capsule().fill(Color.black.opacity(0.28)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
         #endif
     }
