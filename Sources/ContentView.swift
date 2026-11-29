@@ -89,8 +89,24 @@ struct ContentView: View {
     }
 
     /// 主界面：原生 TabView，Tab 栏和导航栏的液态玻璃由 iOS 26 自动提供。
-    /// 底部迷你播放条用 `.bar` 材料放在安全区里，不再自己画玻璃胶囊。
+    /// 迷你播放条用系统的 tabViewBottomAccessory，正常尺寸时自动排在页签栏上方，
+    /// 不会再压住“主页/新发现/资料库/搜索”。
+    @ViewBuilder
     private var mainContent: some View {
+        if #available(iOS 26.0, *) {
+            tabsView
+                .tabViewBottomAccessory {
+                    miniPlayerBar
+                }
+        } else {
+            tabsView
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    miniPlayerBar
+                }
+        }
+    }
+
+    private var tabsView: some View {
         TabView(selection: $tab) {
             homePage
                 .tabItem { Label("主页", systemImage: "play.square") }
@@ -109,14 +125,15 @@ struct ContentView: View {
         .background {
             AppBackground(theme: theme, playing: st.playing)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            MiniPlayerBar(service: service) {
-                showPlayer = true
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 4)
+    }
+
+    private var miniPlayerBar: some View {
+        MiniPlayerBar(service: service) {
+            showPlayer = true
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
     }
 
     // MARK: - 主页（正在播放）
@@ -692,7 +709,7 @@ struct SettingsView: View {
                     AppIconPicker()
                 }
 
-                Section("版本 2.4 · 潇龙·听") {
+                Section("版本 2.5 · 潇龙·听") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。界面已按 iOS 26 官方 Liquid Glass 接口适配。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
