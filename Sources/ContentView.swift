@@ -53,19 +53,14 @@ struct ContentView: View {
     private var st: PlayerState { service.state }
 
     var body: some View {
-        Group {
-            if showPlayer {
-                NowPlayingView(service: service, theme: theme) {
-                    withAnimation(.easeInOut(duration: 0.22)) { showPlayer = false }
-                }
-                .transition(.opacity)
-            } else {
-                mainContent
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.22), value: showPlayer)
+        mainContent
         .preferredColorScheme(.dark)
+        .fullScreenCover(isPresented: $showPlayer) {
+            NowPlayingView(service: service, theme: theme) {
+                showPlayer = false
+            }
+            .ignoresSafeArea()
+        }
         .sheet(isPresented: $showSettings) {
             SettingsView(settings: settings, service: service, theme: theme)
         }
@@ -181,7 +176,10 @@ struct ContentView: View {
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
-            .background { AppBackground(theme: theme, playing: st.playing) }
+            .background {
+                AppBackground(theme: theme, playing: st.playing)
+                    .containerRelativeFrame([.horizontal, .vertical])
+            }
             .navigationTitle("正在播放")
             .toolbar { settingsToolbar }
         }
@@ -381,7 +379,10 @@ struct ContentView: View {
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
-            .background { AppBackground(theme: theme, playing: st.playing) }
+            .background {
+                AppBackground(theme: theme, playing: st.playing)
+                    .containerRelativeFrame([.horizontal, .vertical])
+            }
             .navigationTitle("新发现")
             .toolbar { settingsToolbar }
         }
@@ -469,7 +470,10 @@ struct ContentView: View {
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
-            .background { AppBackground(theme: theme, playing: st.playing) }
+            .background {
+                AppBackground(theme: theme, playing: st.playing)
+                    .containerRelativeFrame([.horizontal, .vertical])
+            }
             .navigationTitle("资料库")
             .toolbar { settingsToolbar }
         }
@@ -609,7 +613,10 @@ struct ContentView: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
-        .background { AppBackground(theme: theme, playing: st.playing) }
+        .background {
+                AppBackground(theme: theme, playing: st.playing)
+                    .containerRelativeFrame([.horizontal, .vertical])
+            }
         .navigationTitle("搜索")
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲、歌手")
         .onSubmit(of: .search) { runSearch() }
