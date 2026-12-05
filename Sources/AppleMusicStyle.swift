@@ -50,27 +50,32 @@ struct CoverImage: View {
     var symbol: String = "music.note"
     var cornerRadius: CGFloat? = nil
 
+    @ObservedObject private var cache = CoverImageCache.shared
+
     private var radius: CGFloat { cornerRadius ?? (size > 60 ? 12 : 6) }
 
-    /// 歌单接口给的是 36×36 缩略图，显示大一点会糊；把 thumbnail 参数换大
+    /// 歌单接口会返回 36/320 缩略图；在手机大封面和灵动岛上都会被放大发糊。
+    /// 统一请求 1024（网易云上限通常 640），并把 WebP 换成 JPEG，避免缩放发虚。
     private var imageURL: URL? {
-        var raw = url
-        if raw.contains("thumbnail=36y36") {
-            raw = raw.replacingOccurrences(of: "thumbnail=36y36", with: "thumbnail=180y180")
+        URL(string: CoverImage.highResURL(url))
+    }
+
+    private static func highResURL(_ raw: String) -> String {
+        var value = raw
+        if let range = value.range(of: #"thumbnail=\d+y\d+"#, options: .regularExpression) {
+            value.replaceSubrange(range, with: "thumbnail=1024y1024")
         }
-        return URL(string: raw)
+        return value.replacingOccurrences(of: "type=webp", with: "type=jpg")
     }
 
     var body: some View {
         ZStack {
             CoverArt(seed: seed.isEmpty ? "空" : seed, size: size, symbol: symbol, cornerRadius: cornerRadius)
-            if let u = imageURL {
-                AsyncImage(url: u, transaction: Transaction(animation: .easeOut(duration: 0.18))) { phase in
-                    if case .success(let image) = phase {
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    }
-                }
-                .frame(width: size, height: size)
+            if let image = cache.cached(imageURL) {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
             }
         }
         .frame(width: size, height: size)
@@ -79,6 +84,10 @@ struct CoverImage: View {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
         )
+        .task(id: imageURL) {
+            guard let imageURL, cache.cached(imageURL) == nil else { return }
+            await cache.load(imageURL)
+        }
     }
 }
 

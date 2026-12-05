@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import ImageIO
 import MediaPlayer
 import SwiftUI
 import UIKit
@@ -68,6 +69,14 @@ final class PlayerService: ObservableObject {
     /// 系统“正在播放”卡片 / 灵动岛的封面
     private var artworkKey = ""
     private var artworkImage: UIImage?
+    private var artworkItem: MPMediaItemArtwork?
+    private var artworkTask: Task<Void, Never>?
+    private var artworkRetryURL = ""
+    private var artworkRetryAt = Date.distantPast
+    /// 系统媒体卡片写得太频繁会让灵动岛反复重绘封面；按秒/状态变化节流。
+    private var lastNowPlayingSong = ""
+    private var lastNowPlayingPlaying = false
+    private var lastNowPlayingSecond = -1.0
 
     let settings: AppSettings
     private var pollTask: Task<Void, Never>?
@@ -129,6 +138,14 @@ final class PlayerService: ObservableObject {
         silentPlayer = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        artworkTask?.cancel()
+        artworkTask = nil
+        artworkKey = ""
+        artworkImage = nil
+        artworkItem = nil
+        lastNowPlayingSong = ""
+        lastNowPlayingPlaying = false
+        lastNowPlayingSecond = -1
         status = "已停止"
     }
 
@@ -219,49 +236,99 @@ final class PlayerService: ObservableObject {
 
     private func updateNowPlaying(_ st: PlayerState) {
         guard !st.song.isEmpty else { return }
+        // 封面 URL 可能比状态字段晚一拍到；每次都要检查，但只有真正换图才下载。
+        refreshArtwork(st.cover)
+
+        let songChanged = st.song != lastNowPlayingSong
+        let playingChanged = st.playing != lastNowPlayingPlaying
+        let secondAdvanced = abs(st.current - lastNowPlayingSecond) >= 0.9
+        guard songChanged || playingChanged || secondAdvanced else { return }
+        lastNowPlayingSong = st.song
+        lastNowPlayingPlaying = st.playing
+        lastNowPlayingSecond = st.current
+
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         info[MPMediaItemPropertyTitle] = st.song
         info[MPMediaItemPropertyArtist] = st.artist
         info[MPMediaItemPropertyAlbumTitle] = "网易云音乐"
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
         info[MPMediaItemPropertyPlaybackDuration] = st.total
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = st.current
         info[MPNowPlayingInfoPropertyPlaybackRate] = st.playing ? 1.0 : 0.0
-        if let artwork = artworkImage {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
+        if let item = artworkItem {
+            info[MPMediaItemPropertyArtwork] = item
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = st.playing ? .playing : .paused
-        refreshArtwork(st.cover)
     }
 
     /// 系统媒体卡片（锁屏 / 灵动岛）不会自己根据 URL 拉封面，必须显式塞 artwork。
-    /// 这里按封面 URL 缓存，避免 320ms 轮询重复下载。
+    /// 只在新封面真正下载完成后创建一次 MPMediaItemArtwork，避免 200ms 轮询
+    /// 反复替换同一个 artwork 对象导致灵动岛闪烁。
     private func refreshArtwork(_ urlString: String) {
-        guard urlString != artworkKey else { return }
-        artworkKey = urlString
+        // 某些轮询拍封面字段会短暂为空；此时保留上一张，别把系统卡片清空造成闪烁。
+        guard !urlString.isEmpty else { return }
+        let target = Self.highResCoverURL(urlString)
+        guard target != artworkKey else { return }
+        if target == artworkRetryURL, Date() < artworkRetryAt { return }
+        guard let url = URL(string: target) else { return }
 
-        guard !urlString.isEmpty, let url = URL(string: urlString) else {
-            artworkImage = nil
-            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            info.removeValue(forKey: MPMediaItemPropertyArtwork)
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-            return
-        }
-
-        Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: data) else {
-                self?.artworkKey = ""
+        artworkKey = target
+        artworkRetryURL = ""
+        artworkTask?.cancel()
+        artworkTask = Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled else {
+                self?.markArtworkFailed(target)
                 return
             }
-            guard let self, self.artworkKey == urlString else { return }
+            guard let image = Self.downsampleArtwork(data), !Task.isCancelled else {
+                self?.markArtworkFailed(target)
+                return
+            }
+            guard let self, self.artworkKey == target else { return }
+            let item = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             self.artworkImage = image
+            self.artworkItem = item
+            CoverImageCache.shared.store(image, for: url)
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            info[MPMediaItemPropertyTitle] = self.state.song
-            info[MPMediaItemPropertyArtist] = self.state.artist
+            info[MPMediaItemPropertyArtwork] = item
+            if !self.state.song.isEmpty {
+                info[MPMediaItemPropertyTitle] = self.state.song
+                info[MPMediaItemPropertyArtist] = self.state.artist
+            }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         }
+    }
+
+    private func markArtworkFailed(_ target: String) {
+        guard artworkKey == target else { return }
+        artworkKey = ""
+        artworkRetryURL = target
+        artworkRetryAt = Date().addingTimeInterval(5)
+    }
+
+    /// 网易云返回的封面默认 320；锁屏/灵动岛大图会因此发糊。
+    /// 统一请求 1024（网易云上限通常 640），并改用 JPEG，避免 WebP 解码/缩放发虚。
+    private static func highResCoverURL(_ raw: String) -> String {
+        var value = raw
+        if let range = value.range(of: #"thumbnail=\d+y\d+"#, options: .regularExpression) {
+            value.replaceSubrange(range, with: "thumbnail=1024y1024")
+        }
+        value = value.replacingOccurrences(of: "type=webp", with: "type=jpg")
+        return value
+    }
+
+    private static func downsampleArtwork(_ data: Data) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1200,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        return UIImage(cgImage: cg)
     }
 
     // MARK: - 遥控指令
