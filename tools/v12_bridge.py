@@ -32,7 +32,11 @@ except Exception:  # pragma: no cover
     print("缺少 websocket-client，请先 pip install websocket-client")
     raise
 
-CDP_HTTP = "http://127.0.0.1:9222"
+try:
+    from .netease_cdp import cdp_base, discover_port
+except ImportError:  # 直接 python tools\v12_bridge.py 时
+    from netease_cdp import cdp_base, discover_port
+
 PORT = 8001
 
 MODE_NAMES = {
@@ -51,7 +55,8 @@ NAV_SELECTORS = {
 
 def cdp_target() -> str:
     """找到网易云客户端的页面 webSocketDebuggerUrl"""
-    with urllib.request.urlopen(CDP_HTTP + "/json", timeout=3) as resp:
+    base = cdp_base()
+    with urllib.request.urlopen(base + "/json", timeout=3) as resp:
         targets = json.loads(resp.read().decode("utf-8"))
     pages = [t for t in targets if t.get("type") == "page"]
     if not pages:
@@ -110,6 +115,24 @@ class CDP:
                 "text": "\r" if kind == "rawKeyDown" else "",
             })
 
+    def key_ctrl(self, key: str, code: str, vk: int) -> None:
+        self.call("Input.dispatchKeyEvent", {
+            "type": "keyDown", "modifiers": 2, "key": "Control",
+            "code": "ControlLeft", "windowsVirtualKeyCode": 17,
+        })
+        self.call("Input.dispatchKeyEvent", {
+            "type": "keyDown", "modifiers": 2, "key": key,
+            "code": code, "windowsVirtualKeyCode": vk, "text": key,
+        })
+        self.call("Input.dispatchKeyEvent", {
+            "type": "keyUp", "modifiers": 2, "key": key,
+            "code": code, "windowsVirtualKeyCode": vk,
+        })
+        self.call("Input.dispatchKeyEvent", {
+            "type": "keyUp", "key": "Control", "code": "ControlLeft",
+            "windowsVirtualKeyCode": 17,
+        })
+
 
 # ---------------------------------------------------------------- 页面动作 JS
 
@@ -122,31 +145,6 @@ JS_BLUR = """
     if (document.body) document.body.focus();
     return true;
   } catch (e) { return String(e); }
-})()
-"""
-
-# 点播放条上的播放/暂停按钮；找不到就返回 false
-JS_CLICK_PLAY = r"""
-(() => {
-  const vh = window.innerHeight;
-  const inPlayerBar = (r) => r.top > vh - 120 && r.height > 0;
-  const cands = [];
-  document.querySelectorAll("span[class*='cmd-icon-'], svg, i, div[class*='icon']").forEach((el) => {
-    const cls = (el.className && el.className.baseVal !== undefined) ? el.className.baseVal : (el.className || "");
-    if (typeof cls !== "string") return;
-    if (!/play|pause/i.test(cls)) return;
-    const r = el.getBoundingClientRect();
-    if (r.width < 10 || r.height < 10) return;
-    if (!inPlayerBar(r)) return;
-    cands.push({el, r, cls});
-  });
-  if (!cands.length) return false;
-  const target = cands[0].el;
-  const clickable = target.closest("button, div, span") || target;
-  clickable.dispatchEvent(new MouseEvent("mousedown", {bubbles: true}));
-  clickable.dispatchEvent(new MouseEvent("mouseup", {bubbles: true}));
-  clickable.click();
-  return true;
 })()
 """
 
@@ -325,12 +323,9 @@ def _with_cdp(fn, retries: int = 2):
 def action_playpause() -> dict:
     def run(cdp: CDP) -> dict:
         cdp.js(JS_BLUR)
-        clicked = cdp.js(JS_CLICK_PLAY)
-        if clicked:
-            return {"ok": True, "via": "click"}
-        cdp.js(JS_BLUR)
-        cdp.key_space()
-        return {"ok": True, "via": "space"}
+        # 用客户端自带的 Ctrl+P，不再按坐标/元素点击播放按钮
+        cdp.key_ctrl("p", "KeyP", 80)
+        return {"ok": True, "via": "ctrl+p"}
     return _with_cdp(run)
 
 
