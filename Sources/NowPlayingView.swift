@@ -154,7 +154,7 @@ struct NowPlayingView: View {
                 Text("正在播放")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.9))
-                Text("潇龙·听")
+                Text("潇潇乐")
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.42))
             }

@@ -320,7 +320,7 @@ struct WallpaperPreview: View {
                         .frame(width: 38, height: 38)
                         .overlay(Image(systemName: "music.note").foregroundStyle(.white.opacity(0.8)))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("潇龙·听 预览").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        Text("潇潇乐 预览").font(.caption.weight(.semibold)).foregroundStyle(.white)
                         Text("液态玻璃 / 壁纸效果").font(.caption2).foregroundStyle(.white.opacity(0.6))
                     }
                     Spacer(minLength: 0)

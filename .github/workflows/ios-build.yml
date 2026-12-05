@@ -33,7 +33,7 @@ jobs:
           BUILD=$(awk '/CURRENT_PROJECT_VERSION:/ {gsub(/"/,"",$2); print $2; exit}' project.yml)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
-          echo "ipa=潇龙听-${VERSION}-unsigned.ipa" >> "$GITHUB_OUTPUT"
+          echo "ipa=潇潇乐-${VERSION}-unsigned.ipa" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION build=$BUILD"
 
       - name: Build (no code signing)

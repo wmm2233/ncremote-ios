@@ -1,6 +1,8 @@
-# 潇龙·听 · iOS 遥控客户端
+# 潇潇乐（XiaoLong Music） · iOS 遥控客户端
 
 用 iPhone 的锁屏、控制中心、AirPods 媒体键控制电脑上的网易云音乐。
+
+> v2.5 起 App 显示名为「潇潇乐」，英文环境为「XiaoLong Music」。
 电脑端复用 `server.py` / `tools/v12_bridge.py`，不需要改服务端。
 
 ## v2.1 / v2.0 新增
@@ -68,7 +70,7 @@ ios-app/
 2. 跑完后在运行详情底部 **Artifacts** 下载 `NCRemote-unsigned-ipa`。
 3. 工作流同时会把 ipa 同步到 `dist` 分支，可直接下载：
    `https://raw.githubusercontent.com/wmm2233/ncremote-ios/dist/NCRemote-unsigned.ipa`
-4. 产物文件名带版本号，例如 `潇龙听-1.8-unsigned.ipa`。
+4. 产物文件名带版本号，例如 `潇潇乐-1.8-unsigned.ipa`。
 
 ## 安装到 iPhone（Windows）
 
