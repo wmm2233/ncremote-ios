@@ -103,7 +103,7 @@ struct PlaylistSheet: View {
                 Text("暂时读不到曲目")
                     .font(.headline)
                 Text(service.tracksMessage.isEmpty
-                     ? "在电脑上启动 v12_bridge.py 增强服务后，歌单才能列出全部歌曲。"
+                     ? "请确认电脑端 server.py 正在运行，并且手机能访问公网地址。"
                      : service.tracksMessage)
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.6))
