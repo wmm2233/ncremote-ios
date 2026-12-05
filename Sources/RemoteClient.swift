@@ -7,7 +7,9 @@ struct LyricLine: Decodable, Hashable {
 
     init(from decoder: Decoder) throws {
         var container = try decoder.unkeyedContainer()
-        time = (try? container.decode(Double.self)) ?? 0
+        let raw = (try? container.decode(Double.self)) ?? 0
+        // 服务端网易云歌词时间戳是毫秒；统一换算成秒，歌词才能按播放时间滚动。
+        time = raw > 1000 ? raw / 1000.0 : raw
         text = (try? container.decode(String.self)) ?? ""
     }
 }

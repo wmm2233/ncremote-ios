@@ -68,15 +68,19 @@ struct SyncedLyricsView: View {
                         let newIndex = service.lyricIndex(at: service.estimatedPosition(at: now))
                         guard newIndex != index else { return }
                         index = newIndex
+                    }
+                    .onChange(of: index) { _, newIndex in
                         guard let newIndex else { return }
-                        withAnimation(.easeInOut(duration: 0.26)) {
+                        withAnimation(.easeInOut(duration: 0.32)) {
                             proxy.scrollTo(newIndex, anchor: .center)
                         }
                     }
                     .onAppear {
                         index = service.lyricIndex(at: service.estimatedPosition())
-                        if let index {
-                            proxy.scrollTo(index, anchor: .center)
+                        DispatchQueue.main.async {
+                            if let index {
+                                proxy.scrollTo(index, anchor: .center)
+                            }
                         }
                     }
                 }
