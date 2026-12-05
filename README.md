@@ -3,7 +3,20 @@
 用 iPhone 的锁屏、控制中心、AirPods 媒体键控制电脑上的网易云音乐。
 
 > v2.5 起 App 显示名为「潇潇乐」，英文环境为「XiaoLong Music」。
+
 电脑端复用 `server.py` / `tools/v12_bridge.py`，不需要改服务端。
+
+## v2.6 端口自动发现（2026-12）
+
+- 电脑端不再假设网易云调试端口一定是 `9222`：`tools/netease_cdp.py` 会依次读取
+  环境变量、`cloudmusic.exe` / `cloudmusic_real.exe` 启动参数里的
+  `--remote-debugging-port=...`、进程正在监听的端口，最后才试 9222/9223/9229/9333。
+- 找到后缓存 2 秒，客户端重启会自动重新发现；`v12_bridge.py` 和 `server.py` v2.1
+  都走同一套发现逻辑。
+- 播放/暂停只用 `Ctrl+P`（空格兜底），进度条只用 CDP 改 React/input/audio，
+  不再用鼠标坐标点播放按钮或进度条。
+- 排障：在 `D:\工作目录\555` 执行 `python tools\netease_cdp.py`，会打印实际端口和
+  候选端口；如果没开调试，按提示用 `--remote-debugging-port=9222` 重启网易云。
 
 ## v2.1 / v2.0 新增
 

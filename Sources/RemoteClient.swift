@@ -24,11 +24,12 @@ struct PlayerState: Decodable, Equatable {
     var muted: Bool = false
     var liked: Bool = false
     var cover: String = ""
+    var mode: String = ""
     var lyricsRev: Int = -1
     var lyrics: [LyricLine]?
 
     enum CodingKeys: String, CodingKey {
-        case song, artist, current, total, playing, connected, loading, volume, muted, liked, cover, lyrics
+        case song, artist, current, total, playing, connected, loading, volume, muted, liked, cover, mode, lyrics
         case lyricsRev = "lyrics_rev"
     }
 
@@ -47,6 +48,7 @@ struct PlayerState: Decodable, Equatable {
         muted = (try? c.decode(Bool.self, forKey: .muted)) ?? false
         liked = (try? c.decode(Bool.self, forKey: .liked)) ?? false
         cover = (try? c.decodeIfPresent(String.self, forKey: .cover)) ?? ""
+        mode = (try? c.decodeIfPresent(String.self, forKey: .mode)) ?? ""
         lyricsRev = (try? c.decodeIfPresent(Int.self, forKey: .lyricsRev)) ?? -1
         lyrics = try? c.decodeIfPresent([LyricLine].self, forKey: .lyrics)
     }
@@ -83,48 +85,56 @@ struct LikeState: Decodable {
     private enum CodingKeys: String, CodingKey { case ok, liked }
 }
 
-/// 播放模式：列表循环 / 单曲循环 / 随机播放
+/// 播放模式：列表循环 / 单曲循环 / 随机播放 / 顺序播放
 enum PlayMode: String, CaseIterable, Decodable {
-    case order
+    case list
     case single
     case shuffle
+    case order
 
     var label: String {
         switch self {
-        case .order: return "列表循环"
+        case .list: return "列表循环"
         case .single: return "单曲循环"
         case .shuffle: return "随机播放"
+        case .order: return "顺序播放"
         }
     }
 
     var icon: String {
         switch self {
-        case .order: return "repeat"
+        case .list: return "repeat"
         case .single: return "repeat.1"
         case .shuffle: return "shuffle"
+        case .order: return "arrow.right"
         }
     }
 
     var next: PlayMode {
         switch self {
-        case .order: return .single
+        case .list: return .single
         case .single: return .shuffle
         case .shuffle: return .order
+        case .order: return .list
         }
     }
 
     static func parse(_ raw: String?) -> PlayMode {
-        guard let raw else { return .order }
+        guard let raw else { return .list }
         let lower = raw.lowercased()
         if lower.contains("single") || lower.contains("单曲") || lower.contains("one") { return .single }
         if lower.contains("shuffle") || lower.contains("random") || lower.contains("随机") { return .shuffle }
-        return .order
+        if lower.contains("order") || lower.contains("sequence") || lower.contains("顺序") { return .order }
+        if lower.contains("list") || lower.contains("loop") || lower.contains("repeat")
+            || lower.contains("列表") || lower.contains("循环") { return .list }
+        return .list
     }
 }
 
 struct ModeState: Decodable {
     let ok: Bool
     let mode: String?
+    let error: String?
 }
 
 final class RemoteClient {
@@ -259,24 +269,30 @@ final class RemoteClient {
         try await sendPreferBridge("/api/play", body: ["key": key, "i": index, "title": title, "artist": artist])
     }
 
-    /// 读取当前播放模式（增强服务没起来时自动回落主服务，避免整条链路断掉）
+    /// 读取当前播放模式。服务端已把模式缓存在状态里，不再走 bridge/额外 CDP 会话。
     func fetchMode() async throws -> PlayMode {
-        if let bridge, !bridge.isEmpty,
-           let req = request(path: "/api/mode", on: bridge, timeout: 8),
-           let d = try? await data(for: req),
-           let mode = (try? JSONDecoder().decode(ModeState.self, from: d))?.mode, !mode.isEmpty {
-            return PlayMode.parse(mode)
-        }
-        guard let req = request(path: "/api/mode", timeout: 12) else { throw RemoteError.badURL }
+        guard let req = request(path: "/api/mode", timeout: 10) else { throw RemoteError.badURL }
         let data = try await data(for: req)
-        return PlayMode.parse((try? JSONDecoder().decode(ModeState.self, from: data))?.mode)
+        let w = try JSONDecoder().decode(ModeState.self, from: data)
+        guard w.ok, let raw = w.mode, !raw.isEmpty else {
+            throw RemoteError.badResponse(-2)
+        }
+        return PlayMode.parse(raw)
     }
 
-    /// 设置播放模式，返回电脑端实际生效的模式
+    /// 设置播放模式；服务端返回实际生效模式，不再二次 GET。
     @discardableResult
     func setMode(_ mode: PlayMode) async throws -> PlayMode {
-        try await sendPreferBridge("/api/mode", body: ["mode": mode.rawValue])
-        return (try? await fetchMode()) ?? mode
+        guard let req = request(path: "/api/mode", method: "POST",
+                                body: ["mode": mode.rawValue], timeout: 20) else {
+            throw RemoteError.badURL
+        }
+        let data = try await data(for: req)
+        let w = try JSONDecoder().decode(ModeState.self, from: data)
+        guard w.ok, let raw = w.mode, !raw.isEmpty else {
+            throw RemoteError.badResponse(-2)
+        }
+        return PlayMode.parse(raw)
     }
 
     /// 把自定义图标送到电脑端保存（下次打包编进 App）

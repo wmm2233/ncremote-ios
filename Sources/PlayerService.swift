@@ -51,7 +51,8 @@ final class PlayerService: ObservableObject {
     @Published var tracksKey: String = ""
     @Published var tracksLoading = false
     @Published var tracksMessage: String = ""
-    @Published var mode: PlayMode = .order
+    @Published var mode: PlayMode = .list
+    @Published var modePending = false
     @Published var transportPending = false
 
     /// 本地先翻面，避免等服务器往返那一拍（v1.3 延迟优化）
@@ -80,6 +81,9 @@ final class PlayerService: ObservableObject {
     private var volumeSending = false
     /// 最近一次服务端状态的时间，用来在两个轮询之间平滑推算播放进度
     private var stateSyncedAt = Date()
+    /// 模式切换：本地先翻面，串行发送；连点时只发最后的目标。
+    private var modeDesired: PlayMode?
+    private var modeTask: Task<Void, Never>?
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -188,6 +192,13 @@ final class PlayerService: ObservableObject {
         }
         stateSyncedAt = Date()
         if active.lyricsRev >= 0 { lyricsRev = active.lyricsRev }
+        // 服务端状态里带模式；没有待发送指令时保持和电脑端同步。
+        if !active.mode.isEmpty, !modePending, modeDesired == nil {
+            let incoming = PlayMode.parse(active.mode)
+            if incoming != mode {
+                mode = incoming
+            }
+        }
         let newStatus = active.connected ? "已连接 · \(active.playing ? "播放中" : "已暂停")" : "电脑端未连上网易云"
         if newStatus != status {
             status = newStatus
@@ -530,30 +541,56 @@ final class PlayerService: ObservableObject {
     }
 
     func refreshMode() {
+        guard !modePending else { return }
         Task {
-            if let m = try? await client.fetchMode() { mode = m }
+            if let m = try? await client.fetchMode(), !modePending { mode = m }
         }
     }
 
-    /// 切到下一个播放模式：列表循环 → 单曲循环 → 随机播放
+    /// 切到下一个播放模式：列表循环 → 单曲循环 → 随机播放 → 顺序播放
+    /// 图标立即翻面；请求串行，连点只保留最后一个目标，避免多次往返。
     func cycleMode() {
-        let target = mode.next
-        mode = target
-        Task {
-            do {
-                let actual = try await client.setMode(target)
-                mode = actual
-                status = "播放模式：\(actual.label)"
-            } catch {
-                status = "切换播放模式失败：\(error.localizedDescription)"
-            }
-        }
+        let base = modeDesired ?? mode
+        enqueueMode(base.next)
     }
 
     func setMode(_ target: PlayMode) {
+        enqueueMode(target)
+    }
+
+    private func enqueueMode(_ target: PlayMode) {
+        modeDesired = target
         mode = target
-        Task {
-            if let actual = try? await client.setMode(target) { mode = actual }
+        modePending = true
+        guard modeTask == nil else { return }
+        modeTask = Task { await self.flushModes() }
+    }
+
+    private func flushModes() async {
+        while let target = modeDesired {
+            modeDesired = nil
+            do {
+                let actual = try await client.setMode(target)
+                if modeDesired == nil {
+                    mode = actual
+                }
+                status = "播放模式：\(actual.label)"
+            } catch {
+                modeDesired = nil
+                if let actual = try? await client.fetchMode() {
+                    mode = actual
+                }
+                status = "切换播放模式失败：\(error.localizedDescription)"
+                break
+            }
+        }
+        // 末次点击可能正好落在上一轮请求返回之后：先把 task 置空，
+        // 若仍有待发送目标就立即续跑，避免“本地已翻面、服务端没收到”。
+        modeTask = nil
+        if modeDesired != nil {
+            modeTask = Task { await self.flushModes() }
+        } else {
+            modePending = false
         }
     }
 
