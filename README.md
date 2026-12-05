@@ -8,7 +8,7 @@
 
 ## v2.8 三页播放器 / 壁纸修复（2026-12）
 
-> 最新未签名 IPA：[潇潇乐-2.8-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.8/%E6%BD%87%E6%BD%87%E4%B9%90-2.8-unsigned.ipa)
+> 最新未签名 IPA：[潇潇乐-2.8-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.8/XiaoLongMusic-2.8-unsigned.ipa)
 
 - 资料库、搜索页自定义壁纸改为 `containerRelativeFrame([.horizontal, .vertical])`，
   空页面也会铺满整屏，不再只显示中间一条。
