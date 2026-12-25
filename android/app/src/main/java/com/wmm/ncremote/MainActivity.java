@@ -24,6 +24,7 @@ import android.widget.*;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONException;
 
 import java.io.*;
 import java.net.HttpURLConnection;
@@ -139,7 +140,6 @@ public class MainActivity extends Activity {
         buildUi();
         stateAt = System.currentTimeMillis();
         startPolling();
-        ui.postDelayed(this::tick, 200);
         if (TextUtils.isEmpty(prefs.getString(KEY_BASE, "")) || TextUtils.isEmpty(prefs.getString(KEY_TOKEN, ""))) {
             ui.postDelayed(this::showSettings, 500);
         }
@@ -751,21 +751,26 @@ public class MainActivity extends Activity {
             }
             return list;
         }
-        void playIndex(int index) throws IOException {
-            JSONObject b = new JSONObject(); b.put("i", index); post("/api/play", b);
+        static JSONObject json(Object... kv) {
+            try {
+                JSONObject b = new JSONObject();
+                for (int i = 0; i + 1 < kv.length; i += 2) b.put((String) kv[i], kv[i + 1]);
+                return b;
+            } catch (JSONException e) { throw new RuntimeException(e); }
         }
+        void playIndex(int index) throws IOException { post("/api/play", json("i", index)); }
         void playTrack(String key, int index, String title, String artist) throws IOException {
-            JSONObject b = new JSONObject(); b.put("key", key); b.put("i", index); b.put("title", title); b.put("artist", artist);
+            JSONObject b = json("key", key, "i", index, "title", title, "artist", artist);
             String bridge = bridgeBase();
             if (bridge != null) { try { postTo(bridge, "/api/play", b); return; } catch (Exception ignored) {} }
             post("/api/play", b);
         }
         void postTo(String root, String path, JSONObject body) throws IOException { request(path, "POST", body, 15000, root); }
-        void playPlaylist(String key) throws IOException { JSONObject b = new JSONObject(); b.put("key", key); post("/api/playlist", b); }
-        void setMode(String mode) throws IOException { JSONObject b = new JSONObject(); b.put("mode", mode); post("/api/mode", b); }
+        void playPlaylist(String key) throws IOException { post("/api/playlist", json("key", key)); }
+        void setMode(String mode) throws IOException { post("/api/mode", json("mode", mode)); }
         void like() throws IOException { post("/api/like", new JSONObject()); }
-        void seek(double sec) throws IOException { JSONObject b = new JSONObject(); b.put("sec", sec); post("/api/seek", b); }
-        void volume(int vol) throws IOException { JSONObject b = new JSONObject(); b.put("vol", vol); post("/api/volume", b); }
+        void seek(double sec) throws IOException { post("/api/seek", json("sec", sec)); }
+        void volume(int vol) throws IOException { post("/api/volume", json("vol", vol)); }
         void mute() throws IOException { post("/api/mute", new JSONObject()); }
         void simple(String path) throws IOException { post(path, new JSONObject()); }
         List<TrackItem> tracks(String key) throws Exception {
@@ -1297,8 +1302,9 @@ public class MainActivity extends Activity {
             if (u == null) u = "";
             if (u.equals(url)) { if (bitmap == null) { Bitmap b = ImageCache.get(u); if (b != null) { bitmap = b; invalidate(); } } return; }
             url = u; bitmap = ImageCache.get(u); seed = u.hashCode(); invalidate();
-            if (bitmap == null) ImageCache.load(u, b -> {
-                if (url.equals(u) && b != null) { bitmap = b; invalidate(); }
+            final String target = u;
+            if (bitmap == null) ImageCache.load(target, b -> {
+                if (url.equals(target) && b != null) { bitmap = b; invalidate(); }
             });
         }
         @Override protected void onDraw(Canvas canvas) {
@@ -1332,7 +1338,8 @@ public class MainActivity extends Activity {
             if (u == null) u = "";
             if (u.equals(url)) return;
             url = u; bitmap = ImageCache.get(u); invalidate();
-            if (bitmap == null) ImageCache.load(u, b -> { if (url.equals(u) && b != null) { bitmap = b; invalidate(); } });
+            final String target = u;
+            if (bitmap == null) ImageCache.load(target, b -> { if (url.equals(target) && b != null) { bitmap = b; invalidate(); } });
         }
         @Override protected void onDraw(Canvas canvas) {
             int w = getWidth(), h = getHeight(); if (w == 0 || h == 0) return;

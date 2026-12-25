@@ -1,4 +1,6 @@
 # 潇潇乐（XiaoLong Music） · iOS 遥控客户端
+> v2.8.1 起最低支持 iOS 16.0；iOS 16/17 使用系统 `.bar` 材质，iOS 26 才有官方 Liquid Glass。
+
 
 用 iPhone 的锁屏、控制中心、AirPods 媒体键控制电脑上的网易云音乐。
 
@@ -121,3 +123,19 @@ ios-app/
 2. 把 ipa 拖进 Sideloadly，填自己的 Apple ID（免费账号即可）。
 3. 到「设置 → 通用 → VPN 与设备管理」信任开发者证书。
 4. 免费 Apple ID 签出的 App 有效期 7 天，到期重新签一次即可。
+
+
+## Android 客户端
+
+安卓客户端源码在 `android/`，纯 Java/Android SDK 实现，复用同一个电脑端 `server.py`：
+
+- 首页正在播放、搜索、资料库、全屏三页播放器（封面 / 同步歌词 / 队列与四种播放模式）、自定义壁纸与液态玻璃风格。
+- 首次启动会弹出服务器设置，粘贴电脑端的 `https://.../?t=...` 或 `https://.../?token=...` 地址即可；之后可在右上角设置里修改。
+- 本地构建需要 JDK 17、Android SDK 35 和 Gradle 8.9，执行：
+
+  ```bash
+  cd android
+  gradle assembleDebug
+  ```
+
+- APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`；GitHub Actions 的 `Build Android APK` 也会上传 debug APK。
