@@ -8,6 +8,9 @@
 
 电脑端复用 `server.py` / `tools/v12_bridge.py`，不需要改服务端。
 
+> 电脑端（Windows 服务端 v2.2）可移植 ZIP：[XiaoLongMusic-PC-2.2.zip](https://github.com/wmm2233/ncremote-ios/releases/download/pc-v2.2/XiaoLongMusic-PC-2.2.zip)
+> 解压后按包内 README 安装依赖并启动；访问口令首次运行时随机生成，不随包分发。
+
 ## v2.8 三页播放器 / 壁纸修复（2026-12）
 
 > 最新未签名 IPA：[潇潇乐-2.8-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.8/XiaoLongMusic-2.8-unsigned.ipa)
