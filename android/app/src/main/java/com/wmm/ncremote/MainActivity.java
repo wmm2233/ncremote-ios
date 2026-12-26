@@ -2,6 +2,18 @@ package com.wmm.ncremote;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import android.graphics.drawable.Icon;
+import android.content.Intent;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.*;
@@ -61,14 +73,29 @@ public class MainActivity extends Activity {
     long modePendingUntil = 0;
 
     FrameLayout root, contentArea, playerOverlay;
-    LinearLayout homePage, searchPage, libraryPage, bottomNav;
+    LinearLayout homePage, searchPage, libraryPage, bottomNav, miniPlayer;
+    PlayerBackgroundView mainBg;
+    ImageView wallpaperView;
+    CoverView miniCover;
+    TextView miniTitle, miniArtist;
+    ImageButton miniPlay, miniNext;
     FrameLayout playerContent;
     FrameLayout pPlayerPage, pLyricsPage, pQueuePage;
     PlayerBackgroundView playerBg;
 
+    // Android 系统媒体控制（锁屏 / 通知中心 / 耳机按键）
+    MediaSession mediaSession;
+    NotificationManager notificationManager;
+    static MainActivity mediaHost;
+    String mediaCover = "";
+    Bitmap mediaArt;
+    String mediaKey = "";
+    long mediaPushAt = 0;
+
     // home
     CoverView homeCover;
-    TextView homeTitle, homeArtist, homeStatus, homeTime, homeRemain, homeModeBtn;
+    TextView homeTitle, homeArtist, homeStatus, homeTime, homeRemain, homeModeLabel;
+    ImageButton homeModeBtn;
     SeekBar homeSeek, homeVolume;
     ImageButton homePlay, homePrev, homeNext, homeLike, homeSettings, homeMute;
 
@@ -79,7 +106,8 @@ public class MainActivity extends Activity {
     TextView pTime, pRemain, pVolumeLabel;
     SeekBar pSeek, pVolume;
     ImageButton pPlay, pPrev, pNext, pLike, pMute;
-    TextView pModeLabel, dockLyrics, dockCover, dockQueue;
+    TextView pModeLabel;
+    ImageButton dockLyrics, dockCover, dockQueue;
     LinearLayout modeRow, lyricLines, queueList;
     ScrollView lyricScroll, queueScroll;
     TextView queueTitle, queueCount, lyricEmpty, queueEmpty;
@@ -136,8 +164,14 @@ public class MainActivity extends Activity {
         }
 
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        mediaHost = this;
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1001);
+        }
         rebuildApi();
         buildUi();
+        initMediaSession();
         stateAt = System.currentTimeMillis();
         startPolling();
         if (TextUtils.isEmpty(prefs.getString(KEY_BASE, "")) || TextUtils.isEmpty(prefs.getString(KEY_TOKEN, ""))) {
@@ -156,6 +190,8 @@ public class MainActivity extends Activity {
     @Override protected void onPause() { super.onPause(); }
     @Override protected void onDestroy() {
         destroyed = true; polling = false;
+        if (mediaHost == this) mediaHost = null;
+        if (mediaSession != null) { mediaSession.setActive(false); mediaSession.release(); mediaSession = null; }
         ui.removeCallbacksAndMessages(null);
         pool.shutdownNow();
         super.onDestroy();
@@ -213,11 +249,20 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(COLOR_BG);
 
+        mainBg = new PlayerBackgroundView(this);
+        root.addView(mainBg, new FrameLayout.LayoutParams(-1, -1));
+        wallpaperView = new ImageView(this);
+        wallpaperView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        wallpaperView.setAlpha(0.55f);
+        wallpaperView.setVisibility(View.GONE);
+        root.addView(wallpaperView, new FrameLayout.LayoutParams(-1, -1));
+
         FrameLayout main = new FrameLayout(this);
-        main.setBackgroundColor(COLOR_BG);
+        main.setBackgroundColor(Color.TRANSPARENT);
         root.addView(main, new FrameLayout.LayoutParams(-1, -1));
 
         contentArea = new FrameLayout(this);
+        contentArea.setPadding(0, 0, 0, dp(186));
         main.addView(contentArea, new FrameLayout.LayoutParams(-1, -1));
 
         homePage = buildHomePage();
@@ -232,9 +277,15 @@ public class MainActivity extends Activity {
         bottomNav.setGravity(Gravity.CENTER);
         bottomNav.setPadding(dp(18), dp(9), dp(18), dp(12));
         bottomNav.setBackground(pill(0xB31B1828, 0x44FFFFFF));
-        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(-1, dp(64));
+        miniPlayer = buildMiniPlayer();
+        FrameLayout.LayoutParams miniLp = new FrameLayout.LayoutParams(-1, dp(66));
+        miniLp.gravity = Gravity.BOTTOM;
+        miniLp.setMargins(dp(18), 0, dp(18), dp(102));
+        main.addView(miniPlayer, miniLp);
+
+        FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(-1, dp(64));
         navLp.gravity = Gravity.BOTTOM;
-        navLp.setMargins(dp(18), 0, dp(18), dp(56));
+        navLp.setMargins(dp(18), 0, dp(18), dp(28));
         main.addView(bottomNav, navLp);
         addNav("主页", 0);
         addNav("搜索", 1);
@@ -245,7 +296,42 @@ public class MainActivity extends Activity {
         root.addView(playerOverlay, new FrameLayout.LayoutParams(-1, -1));
 
         setContentView(root);
+        loadWallpaper();
         showPage(0);
+    }
+
+    LinearLayout buildMiniPlayer() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
+        card.setBackground(pill(0xCC151222, 0x44FFFFFF));
+        card.setOnClickListener(v -> openPlayer());
+        miniCover = new CoverView(this);
+        miniCover.setOnClickListener(v -> openPlayer());
+        card.addView(miniCover, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1);
+        tlp.leftMargin = dp(12);
+        card.addView(text, tlp);
+        miniTitle = tv("未在播放", 15, Color.WHITE, true);
+        miniTitle.setSingleLine(true); miniTitle.setEllipsize(TextUtils.TruncateAt.END);
+        miniArtist = tv("未连接", 11, COLOR_MUTED, false);
+        miniArtist.setSingleLine(true); miniArtist.setEllipsize(TextUtils.TruncateAt.END);
+        miniTitle.setOnClickListener(v -> openPlayer());
+        miniArtist.setOnClickListener(v -> openPlayer());
+        text.setOnClickListener(v -> openPlayer());
+        text.addView(miniTitle); text.addView(miniArtist);
+        miniPlay = iconBtn(R.drawable.ic_play, 44, Color.WHITE, 0x22FFFFFF);
+        miniPlay.setOnClickListener(v -> togglePlay());
+        card.addView(miniPlay);
+        miniNext = iconBtn(R.drawable.ic_next, 44, Color.WHITE, 0x22FFFFFF);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        nlp.leftMargin = dp(6);
+        miniNext.setOnClickListener(v -> sendSimple("/api/next"));
+        card.addView(miniNext, nlp);
+        return card;
     }
 
     void addNav(String label, int index) {
@@ -259,7 +345,7 @@ public class MainActivity extends Activity {
     LinearLayout buildHomePage() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(COLOR_BG);
+        page.setBackgroundColor(Color.TRANSPARENT);
 
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
@@ -268,7 +354,7 @@ public class MainActivity extends Activity {
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(22), dp(52), dp(22), dp(86));
+        col.setPadding(dp(22), dp(44), dp(22), dp(16));
         sv.addView(col, new ScrollView.LayoutParams(-1, -2));
 
         LinearLayout top = new LinearLayout(this);
@@ -276,14 +362,17 @@ public class MainActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = tv("正在播放", 30, COLOR_TEXT, true);
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        homeSettings = iconBtn(android.R.drawable.ic_menu_preferences, 44, 0xFFFF6B8E, 0x33FFFFFF);
+        homeSettings = iconBtn(R.drawable.ic_settings, 44, 0xFFFF6B8E, 0x33FFFFFF);
         homeSettings.setOnClickListener(v -> showSettings());
         top.addView(homeSettings);
         col.addView(top);
 
         homeCover = new CoverView(this);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(280), dp(280));
-        clp.gravity = Gravity.CENTER_HORIZONTAL; clp.topMargin = dp(26);
+        homeCover.setOnClickListener(v -> openPlayer());
+        int hdp = (int)(getResources().getDisplayMetrics().heightPixels / getResources().getDisplayMetrics().density);
+        int coverSize = Math.max(110, Math.min(170, hdp - 611));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(coverSize), dp(coverSize));
+        clp.gravity = Gravity.CENTER_HORIZONTAL; clp.topMargin = dp(18);
         col.addView(homeCover, clp);
 
         homeTitle = tv("等待音乐播放…", 22, COLOR_TEXT, true);
@@ -317,31 +406,35 @@ public class MainActivity extends Activity {
         col.addView(times);
 
         LinearLayout controls = new LinearLayout(this);
-        controls.setOrientation(LinearLayout.HORIZONTAL); controls.setGravity(Gravity.CENTER_VERTICAL);
+        controls.setOrientation(LinearLayout.HORIZONTAL); controls.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams ctlp = new LinearLayout.LayoutParams(-1, -2); ctlp.topMargin = dp(18);
         col.addView(controls, ctlp);
-        homeModeBtn = textBtn("列表循环", 13, 0x33FFFFFF, COLOR_TEXT);
-        homeModeBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1));
+        homeModeBtn = iconBtn(R.drawable.ic_repeat, 44, COLOR_PINK, 0x33FFFFFF);
+        homeModeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
         homeModeBtn.setOnClickListener(v -> cycleMode());
         controls.addView(homeModeBtn);
-        homePrev = iconBtn(android.R.drawable.ic_media_previous, 48, Color.WHITE, 0x33FFFFFF);
+        homePrev = iconBtn(R.drawable.ic_prev, 48, Color.WHITE, 0x33FFFFFF);
         homePrev.setOnClickListener(v -> sendSimple("/api/prev"));
         controls.addView(homePrev);
-        homePlay = iconBtn(android.R.drawable.ic_media_play, 64, Color.WHITE, 0x44FFFFFF);
+        homePlay = iconBtn(R.drawable.ic_play, 64, Color.WHITE, 0x44FFFFFF);
         homePlay.setOnClickListener(v -> togglePlay());
         controls.addView(homePlay);
-        homeNext = iconBtn(android.R.drawable.ic_media_next, 48, Color.WHITE, 0x33FFFFFF);
+        homeNext = iconBtn(R.drawable.ic_next, 48, Color.WHITE, 0x33FFFFFF);
         homeNext.setOnClickListener(v -> sendSimple("/api/next"));
         controls.addView(homeNext);
-        homeLike = iconBtn(android.R.drawable.btn_star_big_off, 48, 0xCCFFFFFF, 0x33FFFFFF);
+        homeLike = iconBtn(R.drawable.ic_star_outline, 48, 0xCCFFFFFF, 0x33FFFFFF);
         homeLike.setOnClickListener(v -> toggleLike());
         controls.addView(homeLike);
+        homeModeLabel = tv("列表循环", 11, 0xB3FFFFFF, false);
+        homeModeLabel.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hmlp = new LinearLayout.LayoutParams(-1, -2); hmlp.topMargin = dp(2);
+        col.addView(homeModeLabel, hmlp);
 
         LinearLayout volRow = new LinearLayout(this);
         volRow.setOrientation(LinearLayout.HORIZONTAL); volRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2); vlp.topMargin = dp(16);
         col.addView(volRow, vlp);
-        homeMute = iconBtn(android.R.drawable.ic_lock_silent_mode_off, 40, Color.WHITE, 0);
+        homeMute = iconBtn(R.drawable.ic_volume, 40, Color.WHITE, 0);
         homeMute.setOnClickListener(v -> toggleMute());
         volRow.addView(homeMute);
         homeVolume = new SeekBar(this); homeVolume.setMax(100);
@@ -369,8 +462,8 @@ public class MainActivity extends Activity {
     LinearLayout buildSearchPage() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(COLOR_BG);
-        page.setPadding(dp(18), dp(52), dp(18), dp(80));
+        page.setBackgroundColor(Color.TRANSPARENT);
+        page.setPadding(dp(18), dp(52), dp(18), dp(28));
         page.addView(tv("搜索", 30, COLOR_TEXT, true));
 
         LinearLayout row = new LinearLayout(this);
@@ -385,7 +478,7 @@ public class MainActivity extends Activity {
         searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchInput.setOnEditorActionListener((v, actionId, event) -> { doSearch(); return true; });
         row.addView(searchInput, new LinearLayout.LayoutParams(0, -1, 1));
-        ImageButton go = iconBtn(android.R.drawable.ic_menu_search, 46, Color.WHITE, 0x44FFFFFF);
+        ImageButton go = iconBtn(R.drawable.ic_search, 46, Color.WHITE, 0x44FFFFFF);
         go.setOnClickListener(v -> doSearch());
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(46), dp(46)); glp.leftMargin = dp(8);
         row.addView(go, glp);
@@ -416,8 +509,8 @@ public class MainActivity extends Activity {
     LinearLayout buildLibraryPage() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(COLOR_BG);
-        page.setPadding(dp(18), dp(52), dp(18), dp(80));
+        page.setBackgroundColor(Color.TRANSPARENT);
+        page.setPadding(dp(18), dp(52), dp(18), dp(28));
         page.addView(tv("资料库", 30, COLOR_TEXT, true));
 
         LinearLayout btns = new LinearLayout(this);
@@ -465,9 +558,9 @@ public class MainActivity extends Activity {
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL); top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView close = tv("⌄", 36, Color.WHITE, true);
-        close.setGravity(Gravity.CENTER); close.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
-        close.setBackground(pill(0x33FFFFFF, 0x44FFFFFF)); close.setOnClickListener(v -> closePlayer());
+        ImageButton close = iconBtn(R.drawable.ic_chevron_down, 44, Color.WHITE, 0x33FFFFFF);
+        close.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        close.setOnClickListener(v -> closePlayer());
         top.addView(close);
         LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL); mid.setGravity(Gravity.CENTER);
         mid.addView(tv("正在播放", 15, Color.WHITE, true));
@@ -511,20 +604,25 @@ public class MainActivity extends Activity {
 
         LinearLayout transport = new LinearLayout(this);
         transport.setOrientation(LinearLayout.HORIZONTAL); transport.setGravity(Gravity.CENTER);
-        pPrev = iconBtn(android.R.drawable.ic_media_previous, 52, Color.WHITE, 0x22FFFFFF);
+        pPrev = iconBtn(R.drawable.ic_prev, 52, Color.WHITE, 0x22FFFFFF);
         pPrev.setOnClickListener(v -> sendSimple("/api/prev"));
         transport.addView(pPrev);
-        pPlay = iconBtn(android.R.drawable.ic_media_play, 68, Color.WHITE, 0x3DFFFFFF);
+        pPlay = iconBtn(R.drawable.ic_play, 68, Color.WHITE, 0x3DFFFFFF);
         pPlay.setOnClickListener(v -> togglePlay());
         LinearLayout.LayoutParams pplp = new LinearLayout.LayoutParams(dp(68), dp(68)); pplp.leftMargin = dp(14); pplp.rightMargin = dp(14);
         transport.addView(pPlay, pplp);
-        pNext = iconBtn(android.R.drawable.ic_media_next, 52, Color.WHITE, 0x22FFFFFF);
+        pNext = iconBtn(R.drawable.ic_next, 52, Color.WHITE, 0x22FFFFFF);
         pNext.setOnClickListener(v -> sendSimple("/api/next"));
         transport.addView(pNext);
         col.addView(transport, new LinearLayout.LayoutParams(-1, -2));
+        pModeLabel = tv("列表循环", 12, 0x99FFFFFF, false);
+        pModeLabel.setGravity(Gravity.CENTER);
+        pModeLabel.setOnClickListener(v -> cycleMode());
+        LinearLayout.LayoutParams pmlp = new LinearLayout.LayoutParams(-1, -2); pmlp.topMargin = dp(2);
+        col.addView(pModeLabel, pmlp);
 
         LinearLayout vol = new LinearLayout(this); vol.setOrientation(LinearLayout.HORIZONTAL); vol.setGravity(Gravity.CENTER_VERTICAL);
-        pMute = iconBtn(android.R.drawable.ic_lock_silent_mode_off, 38, Color.WHITE, 0);
+        pMute = iconBtn(R.drawable.ic_volume, 38, Color.WHITE, 0);
         pMute.setOnClickListener(v -> toggleMute());
         vol.addView(pMute);
         pVolume = new SeekBar(this); pVolume.setMax(100);
@@ -546,15 +644,15 @@ public class MainActivity extends Activity {
         LinearLayout dock = new LinearLayout(this); dock.setOrientation(LinearLayout.HORIZONTAL); dock.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(46)); dlp.topMargin = dp(6);
         col.addView(dock, dlp);
-        dockLyrics = textBtn("歌词", 13, 0x22FFFFFF, 0xCCFFFFFF);
-        dockLyrics.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1)); dockLyrics.setOnClickListener(v -> switchPage(1));
+        dockLyrics = iconBtn(R.drawable.ic_lyrics, 44, 0xCCFFFFFF, 0x22FFFFFF);
+        dockLyrics.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1)); dockLyrics.setOnClickListener(v -> switchPage(1));
         dock.addView(dockLyrics);
-        dockCover = textBtn("封面", 13, 0x22FFFFFF, 0xCCFFFFFF);
-        LinearLayout.LayoutParams dc = new LinearLayout.LayoutParams(0, -1, 1); dc.leftMargin = dp(8); dc.rightMargin = dp(8);
+        dockCover = iconBtn(R.drawable.ic_airplay, 44, 0xCCFFFFFF, 0x22FFFFFF);
+        LinearLayout.LayoutParams dc = new LinearLayout.LayoutParams(0, dp(44), 1); dc.leftMargin = dp(8); dc.rightMargin = dp(8);
         dockCover.setLayoutParams(dc); dockCover.setOnClickListener(v -> switchPage(0));
         dock.addView(dockCover);
-        dockQueue = textBtn("队列", 13, 0x22FFFFFF, 0xCCFFFFFF);
-        dockQueue.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1)); dockQueue.setOnClickListener(v -> switchPage(2));
+        dockQueue = iconBtn(R.drawable.ic_queue, 44, 0xCCFFFFFF, 0x22FFFFFF);
+        dockQueue.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1)); dockQueue.setOnClickListener(v -> switchPage(2));
         dock.addView(dockQueue);
         return overlay;
     }
@@ -576,15 +674,12 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2); rlp.topMargin = dp(10);
         col.addView(row, rlp);
-        pLike = iconBtn(android.R.drawable.btn_star_big_off, 44, 0xCCFFFFFF, 0x22FFFFFF);
+        pLike = iconBtn(R.drawable.ic_star_outline, 44, 0xCCFFFFFF, 0x22FFFFFF);
         pLike.setOnClickListener(v -> toggleLike());
         row.addView(pLike);
         TextView hint = tv("歌词 · 队列", 12, 0x88FFFFFF, false);
         hint.setPadding(dp(14), 0, dp(14), 0);
         row.addView(hint);
-        pModeLabel = textBtn("列表循环", 12, 0x22FFFFFF, 0xCCFFFFFF);
-        pModeLabel.setOnClickListener(v -> cycleMode());
-        row.addView(pModeLabel);
         pPlayerPage.addView(sv, new FrameLayout.LayoutParams(-1, -1));
     }
 
@@ -631,9 +726,17 @@ public class MainActivity extends Activity {
         pQueuePage.addView(col, new FrameLayout.LayoutParams(-1, -1));
     }
 
+    int modeIcon(String m) {
+        if ("shuffle".equals(m)) return R.drawable.ic_shuffle;
+        if ("single".equals(m)) return R.drawable.ic_repeat_one;
+        if ("order".equals(m)) return R.drawable.ic_order;
+        return R.drawable.ic_repeat;
+    }
+
     void addModePill(String value, String label) {
-        TextView b = textBtn(label, 12, 0x22FFFFFF, 0xCCFFFFFF);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
+        ImageButton b = iconBtn(modeIcon(value), 42, 0xCCFFFFFF, 0x22FFFFFF);
+        b.setContentDescription(label);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1);
         if (modeRow.getChildCount() > 0) lp.leftMargin = dp(7);
         b.setLayoutParams(lp);
         b.setTag(value);
@@ -690,9 +793,9 @@ public class MainActivity extends Activity {
         pPlayerPage.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
         pLyricsPage.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
         pQueuePage.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
-        dockCover.setTextColor(index == 0 ? COLOR_PINK : 0xCCFFFFFF);
-        dockLyrics.setTextColor(index == 1 ? COLOR_PINK : 0xCCFFFFFF);
-        dockQueue.setTextColor(index == 2 ? COLOR_PINK : 0xCCFFFFFF);
+        dockCover.setColorFilter(index == 0 ? COLOR_PINK : 0xCCFFFFFF);
+        dockLyrics.setColorFilter(index == 1 ? COLOR_PINK : 0xCCFFFFFF);
+        dockQueue.setColorFilter(index == 2 ? COLOR_PINK : 0xCCFFFFFF);
         if (index == 1) updateLyrics();
         if (index == 2) rebuildQueue();
     }
@@ -876,10 +979,124 @@ public class MainActivity extends Activity {
         return Math.max(0, cur);
     }
 
+    // ====================== 系统媒体控制 ======================
+
+    void initMediaSession() {
+        notificationManager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel("xcm_playback", "播放控制", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            notificationManager.createNotificationChannel(ch);
+        }
+        mediaSession = new MediaSession(this, "XiaoLongMusic");
+        mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        mediaSession.setPlaybackToLocal(new android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());
+        mediaSession.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() {
+                if (state.playing || api == null) return;
+                togglePlay();
+            }
+            @Override public void onPause() {
+                if (!state.playing || api == null) return;
+                togglePlay();
+            }
+            @Override public void onSkipToNext() { if (api != null) sendSimple("/api/next"); }
+            @Override public void onSkipToPrevious() { if (api != null) sendSimple("/api/prev"); }
+            @Override public void onSeekTo(long pos) { sendSeek(pos / 1000.0); }
+        });
+        mediaSession.setActive(true);
+    }
+
+    static void mediaAction(String action) {
+        final MainActivity host = mediaHost;
+        if (host == null) return;
+        host.ui.post(() -> {
+            if ("toggle".equals(action)) host.togglePlay();
+            else if ("next".equals(action)) host.sendSimple("/api/next");
+            else if ("prev".equals(action)) host.sendSimple("/api/prev");
+        });
+    }
+
+    void updateMediaSession() {
+        if (mediaSession == null) return;
+        String cover = highRes(state.cover);
+        if (!cover.equals(mediaCover)) {
+            mediaCover = cover; mediaArt = null; mediaKey = "";
+            if (!cover.isEmpty()) {
+                ImageCache.load(cover, bmp -> {
+                    if (bmp != null) { mediaArt = bmp; mediaKey = ""; updateMediaSession(); }
+                });
+            }
+        }
+        String key = state.song + "|" + state.artist + "|" + state.playing + "|" + state.liked + "|" + state.cover;
+        long now = System.currentTimeMillis();
+        if (!key.equals(mediaKey) || now - mediaPushAt > 900) {
+            mediaKey = key; mediaPushAt = now;
+            MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, state.song.isEmpty() ? "潇潇乐" : state.song)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, state.artist)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, (long) (Math.max(0, state.total) * 1000));
+            if (mediaArt != null) {
+                mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, mediaArt);
+                mb.putBitmap(MediaMetadata.METADATA_KEY_ART, mediaArt);
+            }
+            mediaSession.setMetadata(mb.build());
+            long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                    | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO;
+            mediaSession.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(actions)
+                    .setState(state.playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                            (long) (nowSeconds() * 1000), 1f)
+                    .build());
+            postMediaNotification();
+        }
+    }
+
+    void postMediaNotification() {
+        if (notificationManager == null || mediaSession == null) return;
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent content = PendingIntent.getActivity(this, 0, intent, piFlags);
+        PendingIntent prev = PendingIntent.getBroadcast(this, 1, new Intent(this, MediaActionReceiver.class).setAction("com.wmm.ncremote.MEDIA_PREV"), piFlags);
+        PendingIntent toggle = PendingIntent.getBroadcast(this, 2, new Intent(this, MediaActionReceiver.class).setAction("com.wmm.ncremote.MEDIA_TOGGLE"), piFlags);
+        PendingIntent next = PendingIntent.getBroadcast(this, 3, new Intent(this, MediaActionReceiver.class).setAction("com.wmm.ncremote.MEDIA_NEXT"), piFlags);
+        Notification.Action aPrev = new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_prev), "上一首", prev).build();
+        Notification.Action aToggle = new Notification.Action.Builder(Icon.createWithResource(this, state.playing ? R.drawable.ic_pause : R.drawable.ic_play), state.playing ? "暂停" : "播放", toggle).build();
+        Notification.Action aNext = new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_next), "下一首", next).build();
+        Notification n = new Notification.Builder(this, "xcm_playback")
+                .setSmallIcon(R.drawable.ic_lyrics)
+                .setContentTitle(state.song.isEmpty() ? "未在播放" : state.song)
+                .setContentText(state.artist.isEmpty() ? "潇潇乐" : state.artist)
+                .setContentIntent(content)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setProgress((int) Math.max(1, state.total), (int) Math.max(0, Math.min(state.total, state.current)), false)
+                .addAction(aPrev).addAction(aToggle).addAction(aNext)
+                .setStyle(new Notification.MediaStyle()
+                        .setMediaSession(mediaSession.getSessionToken())
+                        .setShowActionsInCompactView(0, 1, 2))
+                .build();
+        notificationManager.notify(7001, n);
+    }
+
     void render() {
         if (destroyed) return;
         String cover = highRes(state.cover);
         homeCover.setCover(cover); pCover.setCover(cover); playerBg.setCover(cover);
+        if (mainBg != null) mainBg.setCover(cover);
+        if (miniCover != null) {
+            miniCover.setCover(cover);
+            miniTitle.setText(state.song.isEmpty() ? "未在播放" : state.song);
+            miniArtist.setText(state.artist.isEmpty() ? "未连接" : state.artist);
+            miniPlay.setImageResource(state.playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        }
         String title = state.song.isEmpty() ? "等待音乐播放…" : state.song;
         String artist = state.artist.isEmpty() ? "尚未连接" : state.artist;
         homeTitle.setText(title); homeArtist.setText(artist);
@@ -888,16 +1105,18 @@ public class MainActivity extends Activity {
         if (lMiniTitle != null) { lMiniTitle.setText(title); lMiniArtist.setText(artist); lMiniCover.setCover(cover); }
         if (qMiniTitle != null) { qMiniTitle.setText(title); qMiniArtist.setText(artist); qMiniCover.setCover(cover); }
         if (pTitle != null) { /* pTitle is player cover page */ }
-        homeLike.setImageResource(state.liked ? android.R.drawable.btn_star_big_on : android.R.drawable.btn_star_big_off);
-        pLike.setImageResource(state.liked ? android.R.drawable.btn_star_big_on : android.R.drawable.btn_star_big_off);
+        homeLike.setImageResource(state.liked ? R.drawable.ic_star_filled : R.drawable.ic_star_outline);
+        pLike.setImageResource(state.liked ? R.drawable.ic_star_filled : R.drawable.ic_star_outline);
         if (lMiniLike != null) lMiniLike.setText(state.liked ? "★" : "☆");
         if (qMiniLike != null) qMiniLike.setText(state.liked ? "★" : "☆");
-        int playIcon = state.playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
+        int playIcon = state.playing ? R.drawable.ic_pause : R.drawable.ic_play;
         homePlay.setImageResource(playIcon); pPlay.setImageResource(playIcon);
-        homeMute.setImageResource(state.muted ? android.R.drawable.ic_lock_silent_mode : android.R.drawable.ic_lock_silent_mode_off);
-        pMute.setImageResource(state.muted ? android.R.drawable.ic_lock_silent_mode : android.R.drawable.ic_lock_silent_mode_off);
+        homeMute.setImageResource(state.muted ? R.drawable.ic_volume_off : R.drawable.ic_volume);
+        pMute.setImageResource(state.muted ? R.drawable.ic_volume_off : R.drawable.ic_volume);
         String m = modeLabel(modeDesired != null ? modeDesired : mode);
-        homeModeBtn.setText(m); pModeLabel.setText(m);
+        homeModeBtn.setImageResource(modeIcon(modeDesired != null ? modeDesired : mode));
+        homeModeBtn.setColorFilter(COLOR_PINK);
+        homeModeLabel.setText(m); pModeLabel.setText(m);
         updateModePills();
         if (!volumeDragging) {
             homeVolume.setProgress((int) Math.round(state.volume));
@@ -908,6 +1127,7 @@ public class MainActivity extends Activity {
         renderTimes();
         if (playerOverlay.getVisibility() == View.VISIBLE && pLyricsPage.getVisibility() == View.VISIBLE) updateLyrics();
         if (playerOverlay.getVisibility() == View.VISIBLE && pQueuePage.getVisibility() == View.VISIBLE) rebuildQueue();
+        updateMediaSession();
     }
 
     void renderTimes() {
@@ -1026,11 +1246,11 @@ public class MainActivity extends Activity {
         if (modeRow == null) return;
         String current = modeDesired != null ? modeDesired : mode;
         for (int i = 0; i < modeRow.getChildCount(); i++) {
-            TextView b = (TextView) modeRow.getChildAt(i);
+            ImageButton b = (ImageButton) modeRow.getChildAt(i);
             String v = String.valueOf(b.getTag());
             boolean on = v.equals(current);
             b.setBackground(pill(on ? COLOR_PINK : 0x22FFFFFF, on ? 0 : 0x44FFFFFF));
-            b.setTextColor(on ? Color.WHITE : 0xCCFFFFFF);
+            b.setColorFilter(on ? Color.WHITE : 0xCCFFFFFF);
         }
     }
 
@@ -1166,12 +1386,24 @@ public class MainActivity extends Activity {
     void showSettings() {
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(8), dp(20), dp(8));
-        EditText base = new EditText(this); base.setHint("服务地址，如 http://192.168.1.222:8000"); base.setText(prefs.getString(KEY_BASE, "")); base.setTextColor(0xFF222222); base.setHintTextColor(0xFF888888); base.setSingleLine(true);
-        EditText token = new EditText(this); token.setHint("口令 token（也叫 ?t= 后的值）"); token.setText(prefs.getString(KEY_TOKEN, "")); token.setTextColor(0xFF222222); token.setHintTextColor(0xFF888888); token.setSingleLine(true);
+        EditText base = new EditText(this); base.setHint("服务地址，如 http://192.168.1.222:8000"); base.setText(prefs.getString(KEY_BASE, "")); base.setTextColor(0xFFFFFFFF); base.setHintTextColor(0xFF888888); base.setSingleLine(true);
+        EditText token = new EditText(this); token.setHint("口令 token（也叫 ?t= 后的值）"); token.setText(prefs.getString(KEY_TOKEN, "")); token.setTextColor(0xFFFFFFFF); token.setHintTextColor(0xFF888888); token.setSingleLine(true);
         box.addView(base); box.addView(token);
-        TextView tip = tv("也可以直接粘贴完整地址：https://…/?t=口令", 12, 0xFF555555, false);
+        TextView tip = tv("也可以直接粘贴完整地址：https://…/?t=口令", 12, 0xFFAAAAAA, false);
         tip.setPadding(0, dp(8), 0, 0); box.addView(tip);
-        AlertDialog d = new AlertDialog.Builder(this).setTitle("连接电脑端").setView(box)
+        LinearLayout wallRow = new LinearLayout(this);
+        wallRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView pickWall = textBtn("选择壁纸", 13, 0x33FFFFFF, Color.WHITE);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, dp(42), 1);
+        pickWall.setLayoutParams(wlp);
+        wallRow.addView(pickWall);
+        TextView clearWall = textBtn("默认壁纸", 13, 0x22FFFFFF, 0xCCFFFFFF);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(42), 1);
+        clp.leftMargin = dp(8);
+        clearWall.setLayoutParams(clp);
+        wallRow.addView(clearWall);
+        box.addView(wallRow);
+        AlertDialog d = new AlertDialog.Builder(this).setTitle("设置").setView(box)
                 .setPositiveButton("保存", null).setNegativeButton("取消", null).create();
         d.setOnShowListener(v -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
             String b = base.getText().toString().trim();
@@ -1193,6 +1425,53 @@ public class MainActivity extends Activity {
             if (t.isEmpty()) toast("口令为空，可能无法通过认证");
         }));
         d.show();
+        if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(rounded(0xEE1B1828, 0x44FFFFFF, 22));
+        pickWall.setOnClickListener(v -> {
+            d.dismiss();
+            Intent it = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            it.addCategory(Intent.CATEGORY_OPENABLE);
+            it.setType("image/*");
+            startActivityForResult(it, 1001);
+        });
+        clearWall.setOnClickListener(v -> {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("wallpaper").apply();
+            wallpaperView.setVisibility(View.GONE);
+            wallpaperView.setImageDrawable(null);
+            mainBg.setVisibility(View.VISIBLE);
+            d.dismiss();
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 1001 && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+            prefs.edit().putString("wallpaper", uri.toString()).apply();
+            applyWallpaper(uri);
+        }
+    }
+
+    void loadWallpaper() {
+        String saved = prefs.getString("wallpaper", "");
+        if (!saved.isEmpty()) {
+            try { applyWallpaper(Uri.parse(saved)); } catch (Exception ignored) {}
+        }
+    }
+
+    void applyWallpaper(Uri uri) {
+        try {
+            wallpaperView.setImageURI(null);
+            wallpaperView.setImageURI(uri);
+            wallpaperView.setVisibility(View.VISIBLE);
+            mainBg.setVisibility(View.GONE);
+        } catch (Exception e) {
+            wallpaperView.setVisibility(View.GONE);
+            mainBg.setVisibility(View.VISIBLE);
+        }
     }
 
     // ====================== adapters ======================
@@ -1251,7 +1530,7 @@ public class MainActivity extends Activity {
         static final LruCache<String, Bitmap> CACHE = new LruCache<String, Bitmap>(260) {
             protected int sizeOf(String k, Bitmap b) { return b == null ? 0 : b.getByteCount() / 1024; }
         };
-        static final Set<String> LOADING = Collections.synchronizedSet(new HashSet<String>());
+        static final Map<String, List<Callback>> WAITERS = new HashMap<>();
         static ExecutorService IMG = Executors.newFixedThreadPool(3);
         interface Callback { void onBitmap(Bitmap b); }
         static Bitmap get(String url) { return url == null ? null : CACHE.get(url); }
@@ -1259,7 +1538,13 @@ public class MainActivity extends Activity {
             if (url == null || url.isEmpty()) { cb.onBitmap(null); return; }
             Bitmap b = CACHE.get(url);
             if (b != null) { cb.onBitmap(b); return; }
-            if (!LOADING.add(url)) return;
+            synchronized (WAITERS) {
+                List<Callback> waiters = WAITERS.get(url);
+                if (waiters != null) { waiters.add(cb); return; }
+                waiters = new ArrayList<>();
+                waiters.add(cb);
+                WAITERS.put(url, waiters);
+            }
             IMG.execute(() -> {
                 Bitmap out = null;
                 try {
@@ -1277,9 +1562,15 @@ public class MainActivity extends Activity {
                         }
                         if (out != null) CACHE.put(url, out);
                     }
-                } catch (Exception ignored) {} finally { LOADING.remove(url); }
-                Bitmap result = out;
-                new Handler(Looper.getMainLooper()).post(() -> cb.onBitmap(result));
+                } catch (Exception ignored) {}
+                final List<Callback> callbacks;
+                synchronized (WAITERS) { callbacks = WAITERS.remove(url); }
+                final Bitmap result = out;
+                if (callbacks != null && !callbacks.isEmpty()) {
+                    new Handler(Looper.getMainLooper()).post(() -> {
+                        for (Callback c : callbacks) c.onBitmap(result);
+                    });
+                }
             });
         }
         static byte[] readBytes(InputStream is) throws IOException {

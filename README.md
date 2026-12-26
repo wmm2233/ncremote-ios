@@ -127,15 +127,27 @@ ios-app/
 
 ## Android 客户端
 
-安卓客户端源码在 `android/`，纯 Java/Android SDK 实现，复用同一个电脑端 `server.py`：
+安卓客户端源码在 `android/`，纯 Java/Android SDK 实现，复用同一个电脑端 `server.py`。
 
-- 首页正在播放、搜索、资料库、全屏三页播放器（封面 / 同步歌词 / 队列与四种播放模式）、自定义壁纸与液态玻璃风格。
-- 首次启动会弹出服务器设置，粘贴电脑端的 `https://.../?t=...` 或 `https://.../?token=...` 地址即可；之后可在右上角设置里修改。
-- 本地构建需要 JDK 17、Android SDK 35 和 Gradle 8.9，执行：
+> 当前 APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/android-v1.1/XiaoLongMusic-android-1.1.apk)
 
-  ```bash
-  cd android
-  gradle assembleDebug
-  ```
+### Android 1.1 更新（2026-12）
 
-- APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`；GitHub Actions 的 `Build Android APK` 也会上传 debug APK。
+- 修复底部导航被错误 `LayoutParams` 放到页面顶部的问题，导航固定底部，迷你播放条位于其上方。
+- 按 iOS 风格补齐矢量图标：播放/暂停、上一首/下一首、收藏、循环/单曲循环/随机/顺序、歌词/封面/队列、音量/静音、搜索、更多、设置、收起箭头。
+- 播放控制行改为整体居中；底栏下移，适配高屏手机；主页封面按屏幕高度自适应。
+- 新增自定义壁纸（选择/恢复默认）与模糊封面背景，资料库/搜索页共用背景。
+- 修复多视图封面缓存回调丢失，首页、迷你条、全屏播放器、歌词页、队列页共用同一张封面。
+- 接入 Android 系统音频 API：`MediaSession`、`MediaMetadata`、`PlaybackState`、`MediaStyle` 通知；通知中心/锁屏/控制中心/耳机按键可显示歌曲、播放进度并控制播放/暂停、上一首、下一首、拖动进度。
+- 修复点击封面/迷你播放条打不开全屏播放器的问题。
+
+### 构建
+
+本地需要 JDK 17、Android SDK 35 和 Gradle 8.9：
+
+```bash
+cd android
+gradle assembleDebug
+```
+
+APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`；GitHub Actions 的 `Build Android APK` 也会上传 debug APK。
