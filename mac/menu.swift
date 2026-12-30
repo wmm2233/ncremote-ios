@@ -145,8 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func restartServices() {
         bootstrapOrKick("com.wmm.ncremote.server", "com.wmm.ncremote.server")
         bootstrapOrKick("com.wmm.ncremote.tunnel", "com.wmm.ncremote.tunnel")
-        startNetease()
-        statusLine.title = "正在重启服务…"
+        statusLine.title = "正在重启本地与公网服务…"
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.refreshStatus() }
     }
 
