@@ -1,5 +1,5 @@
 # 潇潇乐（XiaoLong Music） · iOS 遥控客户端
-> v2.8.1 起最低支持 iOS 16.0；iOS 16/17 使用系统 `.bar` 材质，iOS 26 才有官方 Liquid Glass。
+> v2.9.0 起最低支持 iOS 16.0；iOS 16/17 使用系统 `.bar` 材质，iOS 26 才有官方 Liquid Glass。
 
 
 用 iPhone 的锁屏、控制中心、AirPods 媒体键控制电脑上的网易云音乐。
@@ -8,12 +8,23 @@
 
 电脑端复用 `server.py` / `tools/v12_bridge.py`，不需要改服务端。
 
-> 电脑端（Windows 服务端 v2.2）可移植 ZIP：[XiaoLongMusic-PC-2.2.zip](https://github.com/wmm2233/ncremote-ios/releases/download/pc-v2.2/XiaoLongMusic-PC-2.2.zip)
-> 解压后按包内 README 安装依赖并启动；访问口令首次运行时随机生成，不随包分发。
+## 成品下载
+
+- iOS 未签名 IPA：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-2.9.0-unsigned.ipa)
+- Android APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/android-v1.1/XiaoLongMusic-android-1.1.apk)
+- Mac 端 DMG：[潇潇乐-Mac端-2.9.0.dmg](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-Mac-2.9.0.dmg)
+- Mac 端源码与说明见 [`mac/README-Mac公网.md`](mac/README-Mac公网.md)
+
+## v2.9.0 壁纸稳定性 / Mac 公网控制（2026-12）
+
+> 最新未签名 IPA：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-2.9.0-unsigned.ipa)
+
+- 默认极光壁纸改为完全静止，移除循环漂移动画和切页弹动；自定义壁纸按屏幕比例和分辨率自动裁剪，异常尺寸图片不会撑乱布局。
+- 公网隧道（loca.lt）轮询自动降频到 1 秒，避免 localtunnel 的 429 限流；局域网保持 200ms。
+- Mac 端网易云通过 GLFriend 参数 + CDP 9222 运行，Mac server 支持网易云 CDP 端口自动发现与系统音量读取。
+- 新增 Mac 端公网启动脚本与 launchd 自启服务，详细见 `README-Mac公网.md`。
 
 ## v2.8 三页播放器 / 壁纸修复（2026-12）
-
-> 最新未签名 IPA：[潇潇乐-2.8-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.8/XiaoLongMusic-2.8-unsigned.ipa)
 
 - 资料库、搜索页自定义壁纸改为 `containerRelativeFrame([.horizontal, .vertical])`，
   空页面也会铺满整屏，不再只显示中间一条。

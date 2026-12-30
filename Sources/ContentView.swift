@@ -118,7 +118,8 @@ struct ContentView: View {
         }
         .tint(Color.amAccent)
         .background {
-            AppBackground(theme: theme, playing: st.playing)
+            ScreenAppBackground(theme: theme, playing: st.playing)
+                .transaction { $0.animation = nil }
         }
     }
 
@@ -177,8 +178,7 @@ struct ContentView: View {
             }
             .scrollIndicators(.hidden)
             .background {
-                AppBackground(theme: theme, playing: st.playing)
-                    .containerRelativeFrame([.horizontal, .vertical])
+                ScreenAppBackground(theme: theme, playing: st.playing)
             }
             .navigationTitle("正在播放")
             .toolbar { settingsToolbar }
@@ -272,7 +272,7 @@ struct ContentView: View {
                         Image(systemName: st.playing ? "pause.fill" : "play.fill")
                             .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(.white)
-                            .contentTransition(.symbolEffect(.replace))
+                            .symbolReplaceEffect()
                     }
                 }
                 .glassCircle(diameter: 76)
@@ -380,8 +380,7 @@ struct ContentView: View {
             }
             .scrollIndicators(.hidden)
             .background {
-                AppBackground(theme: theme, playing: st.playing)
-                    .containerRelativeFrame([.horizontal, .vertical])
+                ScreenAppBackground(theme: theme, playing: st.playing)
             }
             .navigationTitle("新发现")
             .toolbar { settingsToolbar }
@@ -471,8 +470,7 @@ struct ContentView: View {
             }
             .scrollIndicators(.hidden)
             .background {
-                AppBackground(theme: theme, playing: st.playing)
-                    .containerRelativeFrame([.horizontal, .vertical])
+                ScreenAppBackground(theme: theme, playing: st.playing)
             }
             .navigationTitle("资料库")
             .toolbar { settingsToolbar }
@@ -614,8 +612,7 @@ struct ContentView: View {
         }
         .scrollIndicators(.hidden)
         .background {
-                AppBackground(theme: theme, playing: st.playing)
-                    .containerRelativeFrame([.horizontal, .vertical])
+                ScreenAppBackground(theme: theme, playing: st.playing)
             }
         .navigationTitle("搜索")
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲、歌手")
@@ -623,6 +620,31 @@ struct ContentView: View {
         .toolbar { settingsToolbar }
     }
 }
+
+    private struct ScreenAppBackground: View {
+        @ObservedObject var theme: Customization
+        var playing: Bool
+
+        var body: some View {
+            background
+                .transaction { $0.animation = nil }
+        }
+
+        @ViewBuilder
+        private var background: some View {
+            if #available(iOS 17.0, *) {
+                // 跟随容器尺寸，避免搜索/资料库内容为空时壁纸被缩成一条。
+                AppBackground(theme: theme, playing: playing)
+                    .containerRelativeFrame([.horizontal, .vertical])
+            } else {
+                // iOS 16 兜底：使用主屏幕尺寸固定铺满。
+                AppBackground(theme: theme, playing: playing)
+                    .frame(width: UIScreen.main.bounds.width,
+                           height: UIScreen.main.bounds.height)
+                    .ignoresSafeArea()
+            }
+        }
+    }
 
     private func runSearch() {
         let q = searchText.trimmingCharacters(in: .whitespaces)
@@ -716,7 +738,7 @@ struct SettingsView: View {
                     AppIconPicker()
                 }
 
-                Section("版本 2.9 · 潇潇乐") {
+                Section("版本 2.5 · 潇潇乐") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。界面已按 iOS 26 官方 Liquid Glass 接口适配。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)

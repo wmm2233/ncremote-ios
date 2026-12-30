@@ -133,7 +133,7 @@ struct MiniPlayerBar: View {
                         .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 30, height: 30)
-                        .contentTransition(.symbolEffect(.replace))
+                        .symbolReplaceEffect()
                 }
             }
             .buttonStyle(.plain)

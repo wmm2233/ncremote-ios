@@ -63,26 +63,24 @@ extension View {
 /// 背景：随播放状态缓慢流动的深色渐变
 struct AuroraBackground: View {
     var playing: Bool
-    @State private var drift = false
 
     var body: some View {
+        // 默认背景保持静止：不随播放状态、页面切换或时间做任何动画。
         LinearGradient(
             colors: [
                 Color(red: 0.10, green: 0.09, blue: 0.16),
                 Color(red: 0.16, green: 0.10, blue: 0.22),
                 Color(red: 0.06, green: 0.07, blue: 0.12)
             ],
-            startPoint: drift ? .topLeading : .topTrailing,
-            endPoint: drift ? .bottomTrailing : .bottomLeading
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
         )
         .overlay(
-            RadialGradient(colors: [Color(red: 0.55, green: 0.25, blue: 0.75).opacity(playing ? 0.42 : 0.22), .clear],
-                           center: drift ? .topTrailing : .bottomLeading,
+            RadialGradient(colors: [Color(red: 0.55, green: 0.25, blue: 0.75).opacity(0.32), .clear],
+                           center: .topTrailing,
                            startRadius: 30, endRadius: 420)
         )
-        .animation(.easeInOut(duration: playing ? 6.0 : 10.0).repeatForever(autoreverses: true), value: drift)
         .ignoresSafeArea()
-        .onAppear { drift = true }
     }
 }
 
@@ -95,5 +93,18 @@ struct LiquidPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
             .animation(.spring(response: 0.30, dampingFraction: 0.62), value: configuration.isPressed)
+    }
+}
+
+
+/// iOS 17 才有 symbolEffect；iOS 16 直接返回原视图。
+extension View {
+    @ViewBuilder
+    func symbolReplaceEffect() -> some View {
+        if #available(iOS 17.0, *) {
+            self.contentTransition(.symbolEffect(.replace))
+        } else {
+            self
+        }
     }
 }

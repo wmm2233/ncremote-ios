@@ -22,6 +22,23 @@ extension UIImage {
     }
 }
 
+extension UIImage {
+    /// 按目标尺寸居中裁剪（aspect fill），避免异常分辨率/比例撑乱背景布局。
+    func ncAspectFill(_ target: CGSize) -> UIImage? {
+        guard target.width > 0, target.height > 0, size.width > 0, size.height > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            let scale = max(target.width / size.width, target.height / size.height)
+            let drawSize = CGSize(width: size.width * scale, height: size.height * scale)
+            draw(in: CGRect(x: (target.width - drawSize.width) / 2,
+                            y: (target.height - drawSize.height) / 2,
+                            width: drawSize.width, height: drawSize.height))
+        }
+    }
+}
+
 /// 自定义外观：壁纸、透明度、模糊度。
 ///
 /// 关键点：
@@ -63,7 +80,8 @@ final class Customization: ObservableObject {
         wallOpacity = defaults.object(forKey: Keys.opacity) as? Double ?? 1.0
         wallBlur = defaults.object(forKey: Keys.blur) as? Double ?? 0
         // 解码走缩略图，绝不把原图整张读进内存
-        if let image = Self.downsampled(fileURL, maxPixel: 1400) {
+        if let raw = Self.downsampled(fileURL, maxPixel: 1600),
+           let image = Self.fitted(raw) {
             source = image
             display = Self.blurred(image, radius: wallBlur)
             hasWallpaper = true
@@ -72,7 +90,8 @@ final class Customization: ObservableObject {
 
     @discardableResult
     func setWallpaper(_ data: Data) -> Bool {
-        guard let image = Self.downsampled(data, maxPixel: 1400) else { return false }
+        guard let raw = Self.downsampled(data, maxPixel: 1600),
+              let image = Self.fitted(raw) else { return false }
         source = image
         if let jpg = image.jpegData(compressionQuality: 0.85) {
             // 原子写入：写到一半被杀也不会留下坏文件
@@ -107,6 +126,15 @@ final class Customization: ObservableObject {
             guard !Task.isCancelled, let self, let image = self.source else { return }
             self.display = Self.blurred(image, radius: self.wallBlur)
         }
+    }
+
+    /// 统一裁成设备屏幕比例和分辨率；壁纸永远不参与布局测量。
+    private static func fitted(_ image: UIImage) -> UIImage? {
+        let bounds = UIScreen.main.bounds.size
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = min(UIScreen.main.scale, 3.0)
+        let target = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        return image.ncAspectFill(target)
     }
 
     private static func downsampled(_ url: URL, maxPixel: CGFloat) -> UIImage? {
@@ -263,7 +291,7 @@ struct WallpaperPicker: View {
             }
         }
         .padding(.vertical, 2)
-        .onChange(of: item) { _, newValue in
+        .onChange(of: item) { newValue in
             guard let newValue else { return }
             Task { @MainActor in
                 loading = true

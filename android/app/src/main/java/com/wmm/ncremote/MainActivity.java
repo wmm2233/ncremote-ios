@@ -930,7 +930,8 @@ public class MainActivity extends Activity {
         @Override public void run() {
             if (!polling || destroyed) return;
             fetchState();
-            ui.postDelayed(this, 250);
+            long ms = prefs != null && prefs.getString("base", "").contains("loca.lt") ? 1000 : 250;
+            ui.postDelayed(this, ms);
         }
     };
     void fetchState() {

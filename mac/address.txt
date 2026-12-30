@@ -1,0 +1,4 @@
+公网:   https://wmm2233-mac-2026.loca.lt/?t=E4S2_8w2JBke
+局域网: http://192.168.1.43:8000/?t=E4S2_8w2JBke
+本机:   http://127.0.0.1:8000/?t=E4S2_8w2JBke
+访问口令: E4S2_8w2JBke

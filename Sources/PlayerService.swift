@@ -104,29 +104,12 @@ final class PlayerService: ObservableObject {
                      bridge: Self.bridgeAddress(for: settings.base))
     }
 
-    /// 增强服务地址：只有局域网 HTTP 才尝试 8001。
-    /// 公网 HTTPS（Tailscale Funnel / Cloudflare）只开放 443，把 8001 也套上 https
-    /// 会在真机上直接 TLS 握手失败，所以这里返回 nil，所有请求走主服务 443。
+    /// 增强服务地址：与主服务同一台电脑的 8001 端口
     static func bridgeAddress(for base: String) -> String? {
         guard var comps = URLComponents(string: base.trimmingCharacters(in: .whitespacesAndNewlines)),
               let host = comps.host, !host.isEmpty else { return nil }
-        guard (comps.scheme ?? "http").lowercased() == "http" else { return nil }
-        guard isLocalHost(host) else { return nil }
         comps.port = 8001
         return comps.url?.absoluteString
-    }
-
-    private static func isLocalHost(_ host: String) -> Bool {
-        let h = host.lowercased()
-        if h == "localhost" || h == "127.0.0.1" || h == "::1" { return true }
-        if h.hasSuffix(".local") { return true }
-        if h.hasPrefix("192.168.") || h.hasPrefix("10.") { return true }
-        if h.hasPrefix("172.") {
-            let parts = h.split(separator: ".")
-            if parts.count > 1, let second = Int(parts[1]), (16...31).contains(second) { return true }
-        }
-        if h.hasPrefix("fe80:") || h.hasPrefix("fc") || h.hasPrefix("fd") { return true }
-        return false
     }
 
     // MARK: - 生命周期
@@ -142,7 +125,10 @@ final class PlayerService: ObservableObject {
         pollTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 await self.refresh()
-                try? await Task.sleep(nanoseconds: 200_000_000)
+                // Localtunnel 对高频请求会 429/503；公网地址降频到 1s，局域网保持 200ms。
+                let host = self.settings.base.lowercased()
+                let isPublic = host.contains("loca.lt") || host.contains("trycloudflare.com")
+                try? await Task.sleep(nanoseconds: isPublic ? 1_000_000_000 : 200_000_000)
             }
         }
     }
@@ -597,7 +583,7 @@ final class PlayerService: ObservableObject {
         do {
             let items = try await client.fetchTracks(key: key)
             tracks = items
-            tracksMessage = items.isEmpty ? "没读到曲目：请确认电脑端 server.py 正在运行" : ""
+            tracksMessage = items.isEmpty ? "没读到曲目：请在电脑上启动 v12_bridge.py" : ""
         } catch {
             tracks = []
             tracksMessage = "读取歌单失败：\(error.localizedDescription)"

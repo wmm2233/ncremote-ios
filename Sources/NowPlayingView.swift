@@ -69,7 +69,7 @@ struct SyncedLyricsView: View {
                         guard newIndex != index else { return }
                         index = newIndex
                     }
-                    .onChange(of: index) { _, newIndex in
+                    .onChange(of: index) { newIndex in
                         guard let newIndex else { return }
                         withAnimation(.easeInOut(duration: 0.32)) {
                             proxy.scrollTo(newIndex, anchor: .center)
@@ -511,7 +511,7 @@ struct NowPlayingView: View {
                         Image(systemName: st.playing ? "pause.fill" : "play.fill")
                             .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(.white)
-                            .contentTransition(.symbolEffect(.replace))
+                            .symbolReplaceEffect()
                     }
                 }
                 .frame(width: 76, height: 76)
