@@ -14,6 +14,7 @@
 - Android APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-android-1.1.apk)
 - Mac 端 DMG：[潇潇乐-Mac端-2.9.0.dmg](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-Mac-2.9.0.dmg)
 - Mac 端源码与说明见 [`mac/README-Mac公网.md`](mac/README-Mac公网.md)
+- Mac 版包含菜单栏控制台：重启/关闭服务、复制公网/局域网地址、复制口令、重启网易云、查看日志。
 
 ## v2.9.0 壁纸稳定性 / Mac 公网控制（2026-12）
 

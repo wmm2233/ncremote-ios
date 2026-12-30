@@ -4,7 +4,21 @@
 
 下载 Release 的 `XiaoLongMusic-Mac-2.9.0.dmg`，把「潇潇乐 Mac服务.app」拖进 Applications 并打开。App 会自动安装 server、localtunnel 固定子域、网易云 GLFriend 兼容启动项，并在桌面生成「启动Mac公网遥控.command」。
 
-需要电脑已安装 Python 3、Node.js 和网易云音乐。没有 Apple 开发者签名，首次打开请右键 App → 打开。
+需要电脑已安装 Python 3、Node.js 和网易云音乐。
+
+## 菜单栏控制台
+
+安装后菜单栏会出现潇潇乐的图标，点开可以：
+
+- 查看服务运行状态
+- 打开公网控制页
+- 复制公网地址 / 局域网地址 / 访问口令
+- 一键重启服务、关闭服务
+- 以 GLFriend 兼容参数重启网易云
+- 查看服务日志、打开安装目录
+- 退出菜单栏控制台（服务仍在后台运行）
+
+控制台 App 位于 `~/Applications/潇潇乐控制台.app`，安装脚本会创建 `com.wmm.ncremote.menubar` 登录启动项。没有 Apple 开发者签名，首次打开请右键 App → 打开。
 
 # Mac 端网易云公网遥控
 

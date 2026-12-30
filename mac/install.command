@@ -16,6 +16,9 @@ echo "node=$NODE_BIN python=$PY_BIN"
 /usr/bin/ditto "$RES/lt-mac" "$DEST/lt-mac"
 cp "$RES/run-tunnel.sh" "$DEST/run-tunnel.sh"
 chmod +x "$DEST/run-tunnel.sh"
+mkdir -p "$HOME/Applications"
+rm -rf "$HOME/Applications/潇潇乐控制台.app"
+/usr/bin/ditto "$RES/XiaoLongMenu.app" "$HOME/Applications/潇潇乐控制台.app"
 if [ ! -f "$DEST/server/config.json" ]; then cp "$RES/server/config.json" "$DEST/server/config.json"; fi
 if [ ! -f "$DEST/server/access_token.txt" ]; then cp "$RES/server/access_token.txt" "$DEST/server/access_token.txt"; fi
 printf '%s\n' 'https://wmm2233-mac-2026.loca.lt/?t=E4S2_8w2JBke' > "$DEST/address.txt"
@@ -70,10 +73,20 @@ cat > "$LA/com.wmm.ncremote.netease.plist" <<PLIST
 </dict></plist>
 PLIST
 
+cat > "$LA/com.wmm.ncremote.menubar.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.wmm.ncremote.menubar</string>
+<key>ProgramArguments</key><array><string>$HOME/Applications/潇潇乐控制台.app/Contents/MacOS/XiaoLongMenu</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+PLIST
+
 # best effort deps
 "$PY_BIN" -m pip install --user --quiet psutil requests websocket-client 2>/dev/null || true
 pkill -x NeteaseMusic 2>/dev/null || true
-for label in com.wmm.ncremote.server com.wmm.ncremote.tunnel com.wmm.ncremote.netease; do
+for label in com.wmm.ncremote.server com.wmm.ncremote.tunnel com.wmm.ncremote.netease com.wmm.ncremote.menubar; do
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$LA/$label.plist" 2>/dev/null || true
   launchctl enable "gui/$(id -u)/$label" 2>/dev/null || true
