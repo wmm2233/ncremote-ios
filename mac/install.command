@@ -27,7 +27,7 @@ cp "$RES/README-Mac公网.md" "$DEST/README-Mac公网.md" 2>/dev/null || true
 mkdir -p "$DEST/lt-mac"
 cat > "$DEST/start.command" <<CMD
 #!/bin/bash
-open -a /Applications/NeteaseMusic.app --args --enable-angle-features=disableBlendFuncExtended --use-angle=global --remote-debugging-port=9222
+open -a /Applications/NeteaseMusic.app --args --remote-debugging-port=9222
 launchctl kickstart -k gui/\$(id -u)/com.wmm.ncremote.server 2>/dev/null || true
 launchctl kickstart -k gui/\$(id -u)/com.wmm.ncremote.tunnel 2>/dev/null || true
 sleep 3
@@ -68,7 +68,7 @@ cat > "$LA/com.wmm.ncremote.netease.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>com.wmm.ncremote.netease</string>
-<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>/Applications/NeteaseMusic.app</string><string>--args</string><string>--enable-angle-features=disableBlendFuncExtended</string><string>--use-angle=global</string><string>--remote-debugging-port=9222</string></array>
+<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>/Applications/NeteaseMusic.app</string><string>--args</string><string>--remote-debugging-port=9222</string></array>
 <key>RunAtLoad</key><true/>
 </dict></plist>
 PLIST

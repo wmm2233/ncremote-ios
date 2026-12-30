@@ -2,7 +2,7 @@
 
 ## 一键安装（推荐）
 
-下载 Release 的 `XiaoLongMusic-Mac-2.9.0.dmg`，把「潇潇乐 Mac服务.app」拖进 Applications 并打开。App 会自动安装 server、localtunnel 固定子域、网易云 GLFriend 兼容启动项，并在桌面生成「启动Mac公网遥控.command」。
+下载 Release 的 `XiaoLongMusic-Mac-2.9.0.dmg`，把「潇潇乐 Mac服务.app」拖进 Applications 并打开。App 会自动安装 server、localtunnel 固定子域、网易云启动项（带 CDP 9222），并在桌面生成「启动Mac公网遥控.command」。
 
 需要电脑已安装 Python 3、Node.js 和网易云音乐。
 
@@ -14,7 +14,7 @@
 - 打开公网控制页
 - 复制公网地址 / 局域网地址 / 访问口令
 - 一键重启服务、关闭服务
-- 以 GLFriend 兼容参数重启网易云
+- 重启网易云（带 CDP 9222）
 - 查看服务日志、打开安装目录
 - 退出菜单栏控制台（服务仍在后台运行）
 
@@ -31,18 +31,17 @@
     https://wmm2233-mac-2026.loca.lt
     E4S2_8w2JBke
 
-## 启动网易云（必须带 GLFriend 兼容参数 + 调试端口）
+## 启动网易云（带调试端口）
 
-    open -a /Applications/NeteaseMusic.app --args \
-      --enable-angle-features=disableBlendFuncExtended \
-      --use-angle=global \
-      --remote-debugging-port=9222
+    open -a /Applications/NeteaseMusic.app --args --remote-debugging-port=9222
+
+> 打包分发的 DMG 不包含任何显卡兼容参数；个别电脑如有显卡花屏，请在本机自行添加启动参数。
 
 桌面双击「启动Mac公网遥控.command」会完成以上启动并拉起 launchd 服务。
 
 ## 后台服务（已安装 launchd，开机自动启动）
 
-- `com.wmm.ncremote.netease`：按 GLFriend 参数启动网易云，并开启 CDP 9222。
+- `com.wmm.ncremote.netease`：启动网易云并开启 CDP 9222。
 - `com.wmm.ncremote.server`：运行 `server-update/server.py`，端口 8000。
 - `com.wmm.ncremote.tunnel`：运行 localtunnel，固定子域 `wmm2233-mac-2026`。
 

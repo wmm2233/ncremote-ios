@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(makeItem("重启服务", #selector(restartServices), key: "r"))
         menu.addItem(makeItem("关闭服务（停止本地与公网）", #selector(stopServices)))
-        menu.addItem(makeItem("重启网易云（GLFriend 兼容模式）", #selector(restartNetease)))
+        menu.addItem(makeItem("重启网易云", #selector(restartNetease)))
         menu.addItem(.separator())
 
         menu.addItem(makeItem("查看服务日志", #selector(openLogs)))
@@ -97,8 +97,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startNetease() {
         _ = run("/usr/bin/pkill", ["-x", "NeteaseMusic"])
         _ = run("/usr/bin/open", ["-a", "/Applications/NeteaseMusic.app", "--args",
-                                 "--enable-angle-features=disableBlendFuncExtended",
-                                 "--use-angle=global",
                                  "--remote-debugging-port=9222"])
     }
 
