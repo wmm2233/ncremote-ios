@@ -166,3 +166,12 @@ gradle assembleDebug
 ```
 
 APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`；GitHub Actions 的 `Build Android APK` 也会上传 debug APK。
+
+
+## Apple Watch 端（watchOS 10+）
+
+- 随 iPhone App 嵌入安装，支持 watchOS 10 及以上（含 Apple Watch Series 7 及以下没有系统键盘的机型）。
+- 首页：搜索（首页专用）、主页、广播、资料库。
+- 播放页：封面、歌名、歌手、上一首/播放暂停/下一首；右上角按钮进入播放顺序与当前歌单；旋转数码表冠调整电脑端音量。
+- 搜索页提供自写键盘，支持基础中文拼音候选（如 `qingtian` → 晴天）和英文字母输入，不依赖系统键盘。
+- 手机端通过 WatchConnectivity 自动同步服务地址和 token。

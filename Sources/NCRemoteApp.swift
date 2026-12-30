@@ -12,6 +12,7 @@ final class AppModel: ObservableObject {
         self.settings = settings
         self.theme = theme
         self.service = PlayerService(settings: settings)
+        WatchSyncManager.shared.start(settings: settings)
     }
 }
 
