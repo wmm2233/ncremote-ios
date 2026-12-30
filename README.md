@@ -11,7 +11,7 @@
 ## 成品下载
 
 - iOS 未签名 IPA：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-2.9.0-unsigned.ipa)
-- Android APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/android-v1.1/XiaoLongMusic-android-1.1.apk)
+- Android APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-android-1.1.apk)
 - Mac 端 DMG：[潇潇乐-Mac端-2.9.0.dmg](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-Mac-2.9.0.dmg)
 - Mac 端源码与说明见 [`mac/README-Mac公网.md`](mac/README-Mac公网.md)
 
@@ -143,7 +143,7 @@ ios-app/
 
 安卓客户端源码在 `android/`，纯 Java/Android SDK 实现，复用同一个电脑端 `server.py`。
 
-> 当前 APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/android-v1.1/XiaoLongMusic-android-1.1.apk)
+> 当前 APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-android-1.1.apk)
 
 ### Android 1.1 更新（2026-12）
 
