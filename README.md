@@ -10,15 +10,22 @@
 
 ## 成品下载
 
-- iOS 未签名 IPA：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-2.9.0-unsigned.ipa)
-- Android APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-android-1.1.apk)
-- Mac 端 DMG：[潇潇乐-Mac端-2.9.0.dmg](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-Mac-2.9.0.dmg)
+发行包按两类发布：
+
+- **移动端 · iOS / Android / Apple Watch**：[查看移动端全部下载](https://github.com/wmm2233/ncremote-ios/releases/tag/mobile)
+- **电脑端 · macOS / Windows**：[查看电脑端全部下载](https://github.com/wmm2233/ncremote-ios/releases/tag/desktop)
+
+常用文件直达：
+
+- iOS 未签名 IPA（当前主推 2.9.0）：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/mobile/XiaoLongMusic-2.9.0-unsigned.ipa)
+- Android APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/mobile/XiaoLongMusic-android-1.1.apk)
+- Mac 端 DMG：[潇潇乐-Mac端-2.9.0.dmg](https://github.com/wmm2233/ncremote-ios/releases/download/desktop/XiaoLongMusic-Mac-2.9.0.dmg)
 - Mac 端源码与说明见 [`mac/README-Mac公网.md`](mac/README-Mac公网.md)
 - Mac 版包含菜单栏控制台：重启/关闭服务、复制公网/局域网地址、复制口令、重启网易云、查看日志。
 
 ## v2.9.0 壁纸稳定性 / Mac 公网控制（2026-12）
 
-> 最新未签名 IPA：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-2.9.0-unsigned.ipa)
+> 主推未签名 IPA：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/mobile/XiaoLongMusic-2.9.0-unsigned.ipa)
 
 - 默认极光壁纸改为完全静止，移除循环漂移动画和切页弹动；自定义壁纸按屏幕比例和分辨率自动裁剪，异常尺寸图片不会撑乱布局。
 - 公网隧道（loca.lt）轮询自动降频到 1 秒，避免 localtunnel 的 429 限流；局域网保持 200ms。
@@ -144,7 +151,7 @@ ios-app/
 
 安卓客户端源码在 `android/`，纯 Java/Android SDK 实现，复用同一个电脑端 `server.py`。
 
-> 当前 APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-android-1.1.apk)
+> 当前 APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/mobile/XiaoLongMusic-android-1.1.apk)
 
 ### Android 1.1 更新（2026-12）
 
