@@ -17,7 +17,7 @@ GitHub → Settings → Developer settings → OAuth Apps → New OAuth App：
 ## 2. 启动
 
 ```bash
-cd server-update
+cd <server.py 所在目录>   # 本仓库为 mac/；本机分发目录为 server-update/
 cp .env.example .env
 # 编辑 .env
 python3 server.py
