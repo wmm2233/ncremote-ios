@@ -60,6 +60,8 @@ public class MainActivity extends Activity {
     static final String KEY_BASE = "base";
     static final String KEY_TOKEN = "token";
     static final String KEY_SESSION = "session";
+    static final String KEY_ACCOUNT_BASE = "account_base";
+    static final String KEY_DEVICE_ID = "device_id";
 
     SharedPreferences prefs;
     Handler ui = new Handler(Looper.getMainLooper());
@@ -199,7 +201,7 @@ public class MainActivity extends Activity {
         if (TextUtils.isEmpty(token)) return;
         String base = prefs.getString(KEY_BASE, "").trim();
         if (base.isEmpty()) { toast("请先在设置中填写服务地址"); return; }
-        prefs.edit().putString(KEY_SESSION, token).remove(KEY_TOKEN).apply();
+        prefs.edit().putString(KEY_SESSION, token).remove(KEY_TOKEN).putString(KEY_ACCOUNT_BASE, base).apply();
         rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis();
         modeDesired = null; modeBusy = false;
         startPolling();
@@ -212,6 +214,7 @@ public class MainActivity extends Activity {
         String b = base == null ? "" : base.trim();
         if (b.endsWith("/")) b = b.substring(0, b.length() - 1);
         if (b.isEmpty()) { toast("请先填写服务地址"); return; }
+        prefs.edit().putString(KEY_ACCOUNT_BASE, b).putString(KEY_BASE, b).apply();
         try {
             Uri uri = Uri.parse(b + "/auth/github?redirect_uri=" + Uri.encode("ncremote://auth/callback"));
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -231,14 +234,35 @@ public class MainActivity extends Activity {
     }
 
     void loadDevicesAsync() {
-        Api a = api;
-        if (a == null || TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) return;
-        pool.execute(() -> { try { a.devices(); } catch (Exception ignored) {} });
+        String account = prefs.getString(KEY_ACCOUNT_BASE, "").trim();
+        String session = prefs.getString(KEY_SESSION, "").trim();
+        if (account.isEmpty() || session.isEmpty()) return;
+        String selectedId = prefs.getString(KEY_DEVICE_ID, "");
+        pool.execute(() -> {
+            try {
+                JSONArray arr = new Api(account, "", session).devices();
+                if (arr == null || selectedId.isEmpty()) return;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject x = arr.optJSONObject(i); if (x == null) continue;
+                    if (!selectedId.equals(x.optString("id", ""))) continue;
+                    String b = x.optString("base_url", "").trim();
+                    String t = x.optString("token", "").trim();
+                    String mode = x.optString("auth_mode", "session");
+                    if (!b.isEmpty() && !b.equals(prefs.getString(KEY_BASE, ""))) {
+                        prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, "token".equals(mode) ? t : "").apply();
+                        ui.post(() -> { rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis(); render(); toast("检测到设备地址变化，已自动切换"); });
+                    }
+                    break;
+                }
+            } catch (Exception ignored) {}
+        });
     }
 
     void showDevicePicker() {
-        Api a = api;
-        if (a == null || TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) { showSettings(); return; }
+        String account = prefs.getString(KEY_ACCOUNT_BASE, "").trim();
+        String session = prefs.getString(KEY_SESSION, "").trim();
+        if (account.isEmpty() || session.isEmpty()) { showSettings(); return; }
+        final Api a = new Api(account, "", session);
         pool.execute(() -> {
             try {
                 JSONArray arr = a.devices(); int n = arr == null ? 0 : arr.length();
@@ -252,7 +276,7 @@ public class MainActivity extends Activity {
                             JSONObject x = arr.optJSONObject(which); if (x == null) return;
                             String b = x.optString("base_url", ""); String t = x.optString("token", "");
                             String mode = x.optString("auth_mode", "session");
-                            prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, "token".equals(mode) ? t : "").apply();
+                            prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, "token".equals(mode) ? t : "").putString(KEY_DEVICE_ID, x.optString("id", "")).apply();
                             rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis(); modeDesired = null; modeBusy = false;
                             render(); toast("已切换到 " + x.optString("name", "设备"));
                         }).setNegativeButton("取消", null).show());
@@ -1016,10 +1040,13 @@ public class MainActivity extends Activity {
         polling = true;
         ui.postDelayed(pollLoop, 50);
     }
+    int deviceRefreshTicks = 0;
     final Runnable pollLoop = new Runnable() {
         @Override public void run() {
             if (!polling || destroyed) return;
             fetchState();
+            deviceRefreshTicks++;
+            if (deviceRefreshTicks >= 40) { deviceRefreshTicks = 0; loadDevicesAsync(); }
             long ms = prefs != null && prefs.getString("base", "").contains("loca.lt") ? 1000 : 250;
             ui.postDelayed(this, ms);
         }

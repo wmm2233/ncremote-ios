@@ -11,12 +11,15 @@ final class AppSettings: ObservableObject {
     @Published var token: String { didSet { UserDefaults.standard.set(token, forKey: Keys.token) } }
     /// GitHub OAuth 签发的本站 session token；非空时优先于旧访问口令。
     @Published var session: String { didSet { UserDefaults.standard.set(session, forKey: Keys.session) } }
+    /// 账号中心（Mac 登录入口），即使切换到 Windows 设备也保留它来刷新设备列表。
+    @Published var accountBase: String { didSet { UserDefaults.standard.set(accountBase, forKey: Keys.accountBase) } }
     @Published var selectedDeviceId: Int { didSet { UserDefaults.standard.set(selectedDeviceId, forKey: Keys.selectedDeviceId) } }
 
     private enum Keys {
         static let base = "ncr.base"
         static let token = "ncr.token"
         static let session = "ncr.session"
+        static let accountBase = "ncr.accountBase"
         static let selectedDeviceId = "ncr.selectedDeviceId"
     }
 
@@ -26,6 +29,7 @@ final class AppSettings: ObservableObject {
         base = UserDefaults.standard.string(forKey: Keys.base) ?? ""
         token = UserDefaults.standard.string(forKey: Keys.token) ?? ""
         session = UserDefaults.standard.string(forKey: Keys.session) ?? ""
+        accountBase = UserDefaults.standard.string(forKey: Keys.accountBase) ?? ""
         selectedDeviceId = UserDefaults.standard.integer(forKey: Keys.selectedDeviceId)
     }
 
@@ -104,6 +108,7 @@ final class PlayerService: ObservableObject {
     /// 模式切换：本地先翻面，串行发送；连点时只发最后的目标。
     private var modeDesired: PlayMode?
     private var modeTask: Task<Void, Never>?
+    private var deviceRefreshTask: Task<Void, Never>?
 
     let sessionRequiredMessage = "请在 iPhone 上登录 GitHub 后使用"
 
@@ -130,15 +135,25 @@ final class PlayerService: ObservableObject {
     /// 退出 GitHub 会话，并通知服务端删除 session。
     /// 登录后从账号拉取设备列表（第一项通常是 Windows 固定地址）。
     func loadDevices() async {
+        let account = settings.accountBase.isEmpty ? "https://wmm2233-mac-2026.loca.lt" : settings.accountBase
+        let accountClient = RemoteClient(base: account, token: "", session: settings.session, bridge: nil)
         do {
-            let list = try await client.fetchDevices()
+            let list = try await accountClient.fetchDevices()
             devices = list
-            if settings.selectedDeviceId == 0, let first = list.first {
-                // 不自动跳转，默认仍连登录服务器；用户可在设置中选择第一项 Windows。
-                _ = first
+            // 自动检测：选中的电脑临时隧道地址变了，自动切换过去。
+            if settings.selectedDeviceId != 0,
+               let d = list.first(where: { $0.id == settings.selectedDeviceId }),
+               d.base_url != settings.base {
+                let wasRunning = running
+                settings.base = d.base_url
+                settings.token = d.token ?? ""
+                if wasRunning {
+                    stop()
+                    start()
+                }
             }
         } catch {
-            // 切到 Windows 后该服务未必有 /api/devices；保留已同步列表，方便切回。
+            // 保留已同步列表
         }
     }
 
@@ -155,6 +170,9 @@ final class PlayerService: ObservableObject {
         let oldClient = client
         settings.session = ""
         settings.token = ""
+        settings.accountBase = ""
+        deviceRefreshTask?.cancel()
+        deviceRefreshTask = nil
         stop()
         status = "已退出登录"
         Task { await oldClient.logout() }
@@ -168,6 +186,16 @@ final class PlayerService: ObservableObject {
         }
         running = true
         activateAudioSession()
+        if !settings.session.isEmpty {
+            deviceRefreshTask?.cancel()
+            deviceRefreshTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 30 * 1_000_000_000)
+                    if Task.isCancelled { break }
+                    await self?.loadDevices()
+                }
+            }
+        }
         pollTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 await self.refresh()

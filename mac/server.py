@@ -40,7 +40,7 @@ except Exception:
     pass
 
 APP_NAME = "网易云音乐 · 手机遥控"
-APP_VERSION = "2.3"
+APP_VERSION = "0.1beta"
 DEBUG_PORT = 9222
 DEFAULT_DEBUG_PORTS = (9222, 9223, 9229, 9333)
 DEFAULT_PORT = 8000
@@ -85,6 +85,11 @@ DEFAULT_CONFIG = {
     "github_client_secret": "",
     "callback_url": "",
     "github_allowed_ids": "",
+    # 自动检测公网地址并上报到账号中心（Windows/其他电脑无需手动填地址）
+    "auto_tunnel": False,
+    "account_base": "",
+    "account_token": "",
+    "device_name": "",
 }
 AUTH_CONFIG = {}
 
@@ -1911,6 +1916,74 @@ class TunnelManager(threading.Thread):
 
 
 # ==================== 网络与 HTTP ====================
+class DeviceRegistrar(threading.Thread):
+    """自动检测本机公网地址并上报到账号中心设备列表。"""
+
+    def __init__(self, config, port, token):
+        super().__init__(daemon=True)
+        self.config = dict(config or {})
+        self.port = port
+        self.token = token
+        self.running = True
+        self.last_url = ""
+        self.public_ip = ""
+
+    def _detect_ip(self):
+        if self.public_ip:
+            return self.public_ip
+        for url in ("https://api.ipify.org", "https://ifconfig.me/ip"):
+            try:
+                resp = requests.get(url, timeout=8)
+                if resp.status_code == 200 and resp.text.strip():
+                    self.public_ip = resp.text.strip()
+                    return self.public_ip
+            except Exception:
+                pass
+        return ""
+
+    def _register(self, url):
+        account = str(self.config.get("account_base") or "").strip().rstrip("/")
+        if not account:
+            return False
+        device_token = str(self.config.get("account_token") or self.token or "").strip()
+        name = str(self.config.get("device_name") or "").strip() or socket.gethostname() or "我的设备"
+        payload = {
+            "name": name,
+            "base_url": url.rstrip("/"),
+            "token": self.token,
+            "auth_mode": "token",
+            "public_ip": self._detect_ip(),
+        }
+        try:
+            resp = requests.post(account + "/api/devices/register",
+                                 json=payload,
+                                 headers={"X-Auth-Token": device_token},
+                                 timeout=15, verify=False)
+            if resp.status_code == 200:
+                LOG.info("已自动上报设备 %s -> %s", name, url)
+                return True
+            LOG.warning("上报设备失败 (%s): %s", resp.status_code, resp.text[:160])
+        except Exception as exc:
+            LOG.warning("上报设备失败: %s", exc)
+        return False
+
+    def run(self):
+        while self.running:
+            with STATE_LOCK:
+                url = str(state.get("public_url") or "").strip()
+            if not url:
+                # 自动检测：没有固定隧道时可临时探测公网 IP + 本机端口（仅供日志提示）
+                ip = self._detect_ip()
+                if ip:
+                    LOG.info("检测到公网出口 IP: %s（尚无可用公网隧道）", ip)
+                time.sleep(30)
+                continue
+            if url != self.last_url or not self.last_url:
+                if self._register(url):
+                    self.last_url = url
+            time.sleep(60)
+
+
 class RemoteServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -2094,6 +2167,32 @@ class Handler(BaseHTTPRequestHandler):
 
         if route in ("/auth/logout", "/api/auth/logout"):
             self._handle_logout()
+            return
+
+        if route == "/api/devices/register":
+            # 设备端（Windows 等无 OAuth 的服务器）可用自己的访问口令上报临时公网地址。
+            user = self._auth_identity()
+            if not user:
+                tok = self._request_token()
+                if tok:
+                    user = auth_system.user_by_device_token(APP_DIR, tok)
+                    if not user and tok == ACCESS_TOKEN:
+                        user = auth_system.first_user(APP_DIR)
+            if not user:
+                self._send_json({"ok": False, "need_auth": True}, 401)
+                return
+            try:
+                name = str(body.get("name") or body.get("device_name") or "我的设备")
+                base_url = str(body.get("base_url") or "").strip()
+                if not base_url:
+                    self._send_json({"ok": False, "error": "缺少 base_url"}, 400)
+                    return
+                tok = str(body.get("token") or self._request_token() or "")
+                mode = str(body.get("auth_mode") or ("token" if tok else "session"))
+                auth_system.register_device(APP_DIR, user["id"], name, base_url, tok, mode)
+                self._send_json({"ok": True, "device": {"name": name, "base_url": base_url.rstrip("/")}})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
             return
 
         if route == "/api/devices":
@@ -2607,10 +2706,11 @@ cdp_controller = None
 smtc_thread = None
 lyrics_store = None
 tunnel_thread = None
+device_registrar = None
 
 
 def main():
-    global ACCESS_TOKEN, volume_poller, cdp_controller, smtc_thread, lyrics_store, tunnel_thread
+    global ACCESS_TOKEN, volume_poller, cdp_controller, smtc_thread, lyrics_store, tunnel_thread, device_registrar
     parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument("--public", action="store_true", help="同时开启公网隧道")
     parser.add_argument("--port", type=int, default=0, help="监听端口")
@@ -2633,8 +2733,12 @@ def main():
     prefer = str(config.get("tunnel_prefer") or "").strip().lower()
     fixed_public = str(config.get("public_url") or "").strip()
     public = bool(args.public or config.get("public"))
+    auto_tunnel = bool(config.get("auto_tunnel"))
     if prefer == "none" or fixed_public:
         public = False
+    elif auto_tunnel:
+        # 没有固定公网地址、也没有第三方隧道账号时，自动启动免费临时隧道
+        public = True
 
     write_text(PID_FILE, str(os.getpid()))
 
@@ -2670,6 +2774,13 @@ def main():
         else:
             LOG.info("未开启公网模式；需要公网地址请运行 启动公网遥控.bat")
 
+    # 自动检测并上报公网地址（有 account_base 时生效）
+    try:
+        device_registrar = DeviceRegistrar(config, port, ACCESS_TOKEN)
+        device_registrar.start()
+    except Exception as exc:
+        LOG.warning("启动设备自动上报失败: %s", exc)
+
     LOG.info("服务已启动: http://127.0.0.1:%s/?t=%s", port, ACCESS_TOKEN)
     try:
         server.serve_forever()
@@ -2679,6 +2790,8 @@ def main():
         LOG.info("正在退出…")
         if tunnel_thread is not None:
             tunnel_thread.stop()
+        if device_registrar is not None:
+            device_registrar.running = False
         if cdp_controller is not None:
             cdp_controller.stop()
         if smtc_thread is not None:

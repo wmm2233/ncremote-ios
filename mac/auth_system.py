@@ -330,6 +330,48 @@ def delete_session(app_dir, raw):
         conn.commit()
 
 
+def user_by_device_token(app_dir, token):
+    """用设备自带口令查所属账号（用于 Windows/无 OAuth 设备自动上报公网地址）。"""
+    token = (token or "").strip()
+    if not token:
+        return None
+    with _connect(app_dir) as conn:
+        row = conn.execute("SELECT user_id FROM devices WHERE token=? ORDER BY id LIMIT 1", (token,)).fetchone()
+        if not row:
+            return None
+        user = conn.execute("SELECT * FROM users WHERE id=?", (row["user_id"],)).fetchone()
+    return dict(user) if user else None
+
+
+def first_user(app_dir):
+    with _connect(app_dir) as conn:
+        row = conn.execute("SELECT * FROM users ORDER BY id LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
+def register_device(app_dir, user_id, name, base_url, token="", auth_mode="token"):
+    """按设备名更新已有设备地址；新设备则插入。用于自动检测到的新临时公网地址。"""
+    base = (base_url or "").strip().rstrip("/")
+    if not base:
+        raise AuthError("设备地址不能为空")
+    name = (name or "").strip() or "我的设备"
+    auth_mode = auth_mode if auth_mode in ("session", "token") else "token"
+    now = int(time.time())
+    with _connect(app_dir) as conn:
+        row = conn.execute("SELECT id FROM devices WHERE user_id=? AND name=?", (user_id, name)).fetchone()
+        if row:
+            conn.execute("UPDATE devices SET base_url=?, token=?, auth_mode=?, updated_at=?, last_seen_at=? WHERE id=?",
+                         (base, token or "", auth_mode, now, now, row["id"]))
+            did = row["id"]
+        else:
+            cur = conn.execute(
+                "INSERT INTO devices(user_id,name,base_url,token,auth_mode,created_at,updated_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)",
+                (user_id, name, base, token or "", auth_mode, now, now, now))
+            did = cur.lastrowid
+        conn.commit()
+    return did
+
+
 def upsert_device(app_dir, user_id, name, base_url, token="", auth_mode="session"):
     """把设备写入账号；同一账号同一 base_url 只保留一条。"""
     base = (base_url or "").strip().rstrip("/")

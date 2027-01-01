@@ -705,6 +705,7 @@ struct SettingsView: View {
                                     switch result {
                                     case .success(let token):
                                         settings.base = b
+                                        settings.accountBase = b
                                         settings.session = token
                                         settings.token = ""
                                         Task {

@@ -172,3 +172,10 @@ APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`；GitHub Actio
 - 切换到使用旧访问口令的设备时，客户端同时携带 legacy token 和 GitHub session。
 
 客户端不再手动填写服务地址，iOS/Android 均只使用 GitHub 登录，登录后从账号同步设备列表。
+
+## v0.1beta 自动公网检测与旧版本策略
+
+- Windows 等非 OAuth 设备可用自己的访问口令调用 `/api/devices/register`，服务器会自动检测临时公网地址并上报到账号设备列表。
+- `auto_tunnel=true` 且没有固定 `public_url` 时，自动启动 cloudflared/localtunnel 临时隧道；客户端会定期刷新设备地址。
+- iOS 0.1beta 起登录入口固定，设备列表自动刷新；版本号由需求指定，不自动递增。
+- 发布新版本前先在本机备份旧版本资源，再删除 GitHub 旧 Release。
