@@ -62,6 +62,12 @@ public class MainActivity extends Activity {
     static final String KEY_SESSION = "session";
     static final String KEY_ACCOUNT_BASE = "account_base";
     static final String KEY_DEVICE_ID = "device_id";
+    /// 设置页展示用：当前设备名 / 设备类型 / GitHub 账号名（都从账号中心带下来，不用手填）
+    static final String KEY_DEVICE_NAME = "device_name";
+    static final String KEY_DEVICE_TYPE = "device_type";
+    static final String KEY_LOGIN = "login";
+    /// 账号中心固定地址：所有端登录后都从这里取设备列表
+    static final String DEFAULT_ACCOUNT_BASE = "https://xiaolongmusic.xlcreation.cn";
 
     SharedPreferences prefs;
     Handler ui = new Handler(Looper.getMainLooper());
@@ -182,6 +188,10 @@ public class MainActivity extends Activity {
                 || (TextUtils.isEmpty(prefs.getString(KEY_SESSION, "")) && TextUtils.isEmpty(prefs.getString(KEY_TOKEN, "")))) {
             ui.postDelayed(this::showSettings, 500);
         }
+        // 已登录就自动从账号中心同步一次设备，省掉手填地址
+        if (!TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) loadDevicesAsync();
+        // 每次启动顺带查一次更新（6 小时内不重复查）
+        ui.postDelayed(() -> checkUpdate(false), 3000);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -199,27 +209,61 @@ public class MainActivity extends Activity {
         String err = data.getQueryParameter("error");
         if (!TextUtils.isEmpty(err)) { toast("GitHub 登录失败: " + err); return; }
         if (TextUtils.isEmpty(token)) return;
-        String base = prefs.getString(KEY_BASE, "").trim();
-        if (base.isEmpty()) { toast("请先在设置中填写服务地址"); return; }
+        String base = accountBase();
         prefs.edit().putString(KEY_SESSION, token).remove(KEY_TOKEN).putString(KEY_ACCOUNT_BASE, base).apply();
         rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis();
         modeDesired = null; modeBusy = false;
         startPolling();
         render();
         loadDevicesAsync();
-        toast("GitHub 登录成功");
+        toast("GitHub 登录成功，正在同步设备");
+
     }
 
-    void startGithubLogin(String base) {
-        String b = base == null ? "" : base.trim();
-        if (b.endsWith("/")) b = b.substring(0, b.length() - 1);
-        if (b.isEmpty()) { toast("请先填写服务地址"); return; }
-        prefs.edit().putString(KEY_ACCOUNT_BASE, b).putString(KEY_BASE, b).apply();
+    void startGithubLogin() {
+        String b = accountBase();
+        prefs.edit().putString(KEY_ACCOUNT_BASE, b).apply();
         try {
             Uri uri = Uri.parse(b + "/auth/github?redirect_uri=" + Uri.encode("ncremote://auth/callback"));
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (Exception e) { toast("无法打开浏览器: " + e.getMessage()); }
     }
+
+    /// 账号中心地址：没设置过就用默认域名
+    String accountBase() {
+        String a = prefs.getString(KEY_ACCOUNT_BASE, "").trim();
+        if (a.isEmpty()) {
+            a = DEFAULT_ACCOUNT_BASE;
+            prefs.edit().putString(KEY_ACCOUNT_BASE, a).apply();
+        }
+        return a.endsWith("/") ? a.substring(0, a.length() - 1) : a;
+    }
+
+    static String typeLabel(JSONObject x) {
+        String label = x.optString("type_label", "");
+        if (!label.isEmpty()) return label;
+        switch (x.optString("device_type", "").toLowerCase(Locale.ROOT)) {
+            case "windows": return "Windows 电脑";
+            case "mac": case "macos": return "Mac";
+            case "ios": return "iPhone / iPad";
+            case "android": return "安卓手机";
+            case "watch": return "手表";
+            case "linux": return "Linux";
+            default: return "设备";
+        }
+    }
+
+    /// 设备摘要：给设置页和右上角提示用
+    String deviceSummary() {
+        if (TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) {
+            return "未填任何地址：点下面 GitHub 登录，登录后自动带出账号下所有设备";
+        }
+        String base = prefs.getString(KEY_BASE, "").trim();
+        String id = prefs.getString(KEY_DEVICE_ID, "").trim();
+        if (base.isEmpty()) return "已登录 GitHub，正在同步设备列表…";
+        return "当前设备 id=" + (id.isEmpty() ? "-" : id) + " · " + base;
+    }
+
 
     void logoutGithub() {
         String oldBase = prefs.getString(KEY_BASE, "").trim();
@@ -233,53 +277,138 @@ public class MainActivity extends Activity {
         toast("已退出 GitHub 登录");
     }
 
+    /// 拉账号下设备：优先沿用当前选中设备（只刷新它变动的公网地址），
+    /// 否则取列表第一台（服务端已按「在线优先 → 设备类型」排好）。
     void loadDevicesAsync() {
-        String account = prefs.getString(KEY_ACCOUNT_BASE, "").trim();
-        String session = prefs.getString(KEY_SESSION, "").trim();
-        if (account.isEmpty() || session.isEmpty()) return;
-        String selectedId = prefs.getString(KEY_DEVICE_ID, "");
+        final String account = accountBase();
+        final String session = prefs.getString(KEY_SESSION, "").trim();
+        if (session.isEmpty()) return;
+        final String selectedId = prefs.getString(KEY_DEVICE_ID, "");
         pool.execute(() -> {
             try {
-                JSONArray arr = new Api(account, "", session).devices();
-                if (arr == null || selectedId.isEmpty()) return;
+                JSONObject raw = new Api(account, "", session).devicesRaw();
+                JSONArray arr = raw.optJSONArray("devices");
+                if (arr == null || arr.length() == 0) return;
+                JSONObject user = raw.optJSONObject("user");
+                final String login = user == null ? "" : user.optString("github_login", "");
+                if (!login.isEmpty()) prefs.edit().putString(KEY_LOGIN, login).apply();
+                JSONObject target = null;
                 for (int i = 0; i < arr.length(); i++) {
-                    JSONObject x = arr.optJSONObject(i); if (x == null) continue;
-                    if (!selectedId.equals(x.optString("id", ""))) continue;
-                    String b = x.optString("base_url", "").trim();
-                    String t = x.optString("token", "").trim();
-                    String mode = x.optString("auth_mode", "session");
-                    if (!b.isEmpty() && !b.equals(prefs.getString(KEY_BASE, ""))) {
-                        prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, "token".equals(mode) ? t : "").apply();
-                        ui.post(() -> { rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis(); render(); toast("检测到设备地址变化，已自动切换"); });
-                    }
-                    break;
+                    JSONObject x = arr.optJSONObject(i);
+                    if (x == null) continue;
+                    if (target == null) target = x;
+                    if (!selectedId.isEmpty() && selectedId.equals(x.optString("id", ""))) { target = x; break; }
                 }
+                if (target == null) return;
+                final JSONObject chosen = target;
+                String b = chosen.optString("base_url", "").trim();
+                String tok = chosen.optString("token", "").trim();
+                String mode = chosen.optString("auth_mode", "session");
+                String id = chosen.optString("id", "");
+                if (b.isEmpty()) return;
+                boolean changed = !b.equals(prefs.getString(KEY_BASE, ""))
+                        || !id.equals(prefs.getString(KEY_DEVICE_ID, ""));
+                prefs.edit().putString(KEY_BASE, b)
+                        .putString(KEY_TOKEN, "token".equals(mode) ? tok : "")
+                        .putString(KEY_DEVICE_ID, id)
+                        .putString(KEY_DEVICE_NAME, chosen.optString("name", ""))
+                        .putString(KEY_DEVICE_TYPE, typeLabel(chosen))
+                        .apply();
+                ui.post(() -> {
+                    rebuildApi(); lastRev = -1;
+                    if (changed) { state = new State(); stateAt = System.currentTimeMillis(); }
+                    render();
+                    if (changed) toast("已自动连接 " + chosen.optString("name", "设备"));
+                });
             } catch (Exception ignored) {}
         });
     }
 
-    void showDevicePicker() {
-        String account = prefs.getString(KEY_ACCOUNT_BASE, "").trim();
-        String session = prefs.getString(KEY_SESSION, "").trim();
-        if (account.isEmpty() || session.isEmpty()) { showSettings(); return; }
-        final Api a = new Api(account, "", session);
+    /// 手机端给设备改名：和电脑端共用同一个名字
+    void renameDeviceAsync(String deviceId, String name) {
+        final String account = accountBase();
+        final String session = prefs.getString(KEY_SESSION, "").trim();
+        if (session.isEmpty()) { toast("请先登录 GitHub"); return; }
+        final String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) { toast("设备名不能为空"); return; }
+        if (n.length() > 32) { toast("设备名最多 32 个字符"); return; }
         pool.execute(() -> {
             try {
-                JSONArray arr = a.devices(); int n = arr == null ? 0 : arr.length();
-                String[] labels = new String[n];
+                Integer id = Integer.parseInt(deviceId);
+                new Api(account, "", session).send("/api/devices/rename",
+                        Api.json("device_id", id, "name", n));
+                ui.post(() -> { toast("名字已保存"); loadDevicesAsync(); });
+            } catch (Exception e) {
+                ui.post(() -> toast("改名失败: " + e.getMessage()));
+            }
+        });
+    }
+
+    /// 改名弹窗：默认填当前设备名字
+    void showRenameDialog(String deviceId, String currentName) {
+        EditText input = new EditText(this);
+        input.setHint("设备名（最多 32 字）");
+        input.setText(currentName == null ? "" : currentName);
+        input.setSingleLine(true);
+        input.setTextColor(0xFFFFFFFF);
+        input.setHintTextColor(0xFF888888);
+        new AlertDialog.Builder(this).setTitle("给这台设备改个名字")
+                .setView(input)
+                .setPositiveButton("保存", (dialog, which) -> renameDeviceAsync(deviceId, input.getText().toString()))
+                .setNegativeButton("取消", null).show();
+    }
+
+    void showDevicePicker() {
+        final String account = accountBase();
+        final String session = prefs.getString(KEY_SESSION, "").trim();
+        if (session.isEmpty()) { showSettings(); return; }
+        final String selectedId = prefs.getString(KEY_DEVICE_ID, "");
+        pool.execute(() -> {
+            try {
+                JSONArray arr = new Api(account, "", session).devices();
+                int n = arr == null ? 0 : arr.length();
+                if (n == 0) { ui.post(() -> toast("账号下还没有设备，先在电脑端打开公网遥控")); return; }
+                final String[] labels = new String[n];
+                final JSONObject[] rows = new JSONObject[n];
                 for (int i = 0; i < n; i++) {
-                    JSONObject x = arr.optJSONObject(i); if (x == null) continue;
-                    labels[i] = x.optString("name", "设备") + "\n" + x.optString("base_url", "");
+                    JSONObject x = arr.optJSONObject(i);
+                    if (x == null) { labels[i] = "设备"; continue; }
+                    rows[i] = x;
+                    labels[i] = typeLabel(x) + " · " + x.optString("name", "设备")
+                            + (x.optBoolean("online", false) ? "（在线）" : "（离线）") + "\n"
+                            + x.optString("base_url", "");
                 }
-                ui.post(() -> new AlertDialog.Builder(MainActivity.this).setTitle("选择设备")
-                        .setItems(labels, (dialog, which) -> {
-                            JSONObject x = arr.optJSONObject(which); if (x == null) return;
-                            String b = x.optString("base_url", ""); String t = x.optString("token", "");
-                            String mode = x.optString("auth_mode", "session");
-                            prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, "token".equals(mode) ? t : "").putString(KEY_DEVICE_ID, x.optString("id", "")).apply();
-                            rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis(); modeDesired = null; modeBusy = false;
-                            render(); toast("已切换到 " + x.optString("name", "设备"));
-                        }).setNegativeButton("取消", null).show());
+                ui.post(() -> {
+                    AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("我的设备")
+                            .setItems(labels, (dialog, which) -> {
+                                JSONObject x = rows[which];
+                                if (x == null) return;
+                                String url = x.optString("base_url", "");
+                                String tok = x.optString("token", "");
+                                String mode = x.optString("auth_mode", "session");
+                                prefs.edit().putString(KEY_BASE, url)
+                                        .putString(KEY_TOKEN, "token".equals(mode) ? tok : "")
+                                        .putString(KEY_DEVICE_ID, x.optString("id", ""))
+                                        .putString(KEY_DEVICE_NAME, x.optString("name", ""))
+                                        .putString(KEY_DEVICE_TYPE, typeLabel(x)).apply();
+                                rebuildApi(); lastRev = -1; state = new State();
+                                stateAt = System.currentTimeMillis(); modeDesired = null; modeBusy = false;
+                                render(); toast("已切换到 " + x.optString("name", "设备"));
+                            })
+                            .setNeutralButton("给设备改名", (dialog, which) -> {
+                                JSONObject cur = null;
+                                for (int i = 0; i < rows.length; i++) {
+                                    if (rows[i] == null) continue;
+                                    if (cur == null) cur = rows[i];
+                                    if (!selectedId.isEmpty() && selectedId.equals(rows[i].optString("id", ""))) { cur = rows[i]; break; }
+                                }
+                                if (cur == null) { toast("没有可改名的设备"); return; }
+                                showRenameDialog(cur.optString("id", ""), cur.optString("name", ""));
+                            })
+                            .setNegativeButton("取消", null);
+                    b.show();
+                });
             } catch (Exception e) { ui.post(() -> toast("设备列表失败: " + e.getMessage())); }
         });
     }
@@ -949,6 +1078,10 @@ public class MainActivity extends Activity {
             if (!o.optBoolean("ok", false)) throw new IOException(o.optString("error", "设备列表失败"));
             return o.optJSONArray("devices");
         }
+        /// 设置页要顺带拿 GitHub 账号名，所以保留整个响应
+        JSONObject devicesRaw() throws Exception {
+            return new JSONObject(request("/api/devices", "GET", null, 10000, null));
+        }
         State state(int rev) throws Exception {
             String raw = request("/api/state?rev=" + rev, "GET", null, 8000, null);
             return parseState(new JSONObject(raw));
@@ -1499,97 +1632,321 @@ public class MainActivity extends Activity {
     }
     void toast(String msg) { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); }
 
+    // ====================== 自动更新 ======================
+
+    /// 当前安装包版本号（build.gradle 里的 versionName）
+    String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "0.0";
+        }
+    }
+
+    /// 启动后自动检查一次（每 6 小时最多一次）；manual=true 时手动检查，会给反馈
+    void checkUpdate(final boolean manual) {
+        long last = prefs.getLong("update_checked_at", 0L);
+        if (!manual && System.currentTimeMillis() - last < 6L * 3600L * 1000L) return;
+        prefs.edit().putLong("update_checked_at", System.currentTimeMillis()).apply();
+        if (manual) toast("正在检查更新…");
+        final String version = appVersion();
+        pool.execute(() -> {
+            try {
+                String url = accountBase() + "/api/app/latest?platform=android&version="
+                        + Uri.encode(version);
+                String body = httpGetText(url);
+                JSONObject j = new JSONObject(body);
+                final String latest = j.optString("version", "").trim();
+                final String dl = j.optString("url", "").trim();
+                final String notes = j.optString("notes", "").trim();
+                ui.post(() -> {
+                    if (latest.isEmpty()) {
+                        if (manual) toast("还没有发布新版本");
+                        return;
+                    }
+                    if (!versionNewer(latest, version)) {
+                        if (manual) toast("已是最新版本（" + version + "）");
+                        return;
+                    }
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("发现新版本 " + latest)
+                            .setMessage((notes.isEmpty() ? "" : notes + "\n\n")
+                                    + "当前版本 " + version + "，是否前往下载？")
+                            .setPositiveButton("前往下载", (dd, ww) -> {
+                                if (dl.isEmpty()) { toast("还没有下载地址"); return; }
+                                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(dl))); }
+                                catch (Exception e) { toast("打开下载页失败: " + e.getMessage()); }
+                            })
+                            .setNegativeButton("稍后", null)
+                            .show();
+                });
+            } catch (Exception e) {
+                if (manual) ui.post(() -> toast("检查更新失败: " + e.getMessage()));
+            }
+        });
+    }
+
+    /// 版本号比较：0.2beta < 0.2（正式版更高），1.0 < 1.2
+    static boolean versionNewer(String remote, String local) {
+        int[] r = versionNumbers(remote), l = versionNumbers(local);
+        int n = Math.max(r.length, l.length);
+        for (int i = 0; i < n; i++) {
+            int a = i < r.length ? r[i] : 0;
+            int b = i < l.length ? l[i] : 0;
+            if (a != b) return a > b;
+        }
+        return previewRank(remote) > previewRank(local);
+    }
+
+    static int[] versionNumbers(String v) {
+        String s = v == null ? "" : v.toLowerCase(Locale.ROOT);
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isDigit(c)) cur.append(c);
+            else if (cur.length() > 0) { out.add(Integer.parseInt(cur.toString())); cur.setLength(0); }
+        }
+        if (cur.length() > 0) out.add(Integer.parseInt(cur.toString()));
+        int[] arr = new int[out.size()];
+        for (int i = 0; i < arr.length; i++) arr[i] = out.get(i);
+        return arr;
+    }
+
+    static int previewRank(String v) {
+        String s = v == null ? "" : v.toLowerCase(Locale.ROOT);
+        return (s.contains("beta") || s.contains("alpha") || s.contains("rc")) ? 0 : 1;
+    }
+
+    /// 简单 GET：返回响应文本（复用 HttpURLConnection，不引第三方库）
+    String httpGetText(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(10000);
+        c.setRequestProperty("Accept", "application/json");
+        try {
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            c.disconnect();
+        }
+    }
+
     // ====================== settings ======================
 
-    void showSettings() {
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(8), dp(20), dp(8));
-        EditText base = new EditText(this); base.setHint("服务地址，如 http://192.168.1.222:8000"); base.setText(prefs.getString(KEY_BASE, "")); base.setTextColor(0xFFFFFFFF); base.setHintTextColor(0xFF888888); base.setSingleLine(true);
-        EditText token = new EditText(this); token.setHint("口令 token（也叫 ?t= 后的值）"); token.setText(prefs.getString(KEY_TOKEN, "")); token.setTextColor(0xFFFFFFFF); token.setHintTextColor(0xFF888888); token.setSingleLine(true);
-        box.addView(base); box.addView(token);
-        TextView tip = tv("也可以直接粘贴完整地址：https://…/?t=口令", 12, 0xFFAAAAAA, false);
-        tip.setPadding(0, dp(8), 0, 0); box.addView(tip);
-        boolean loggedIn = !TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""));
+    /// 设置页里的分组卡片：深色圆角底、内部竖排
+    LinearLayout settingsCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(rounded(0x1CFFFFFF, 0x16FFFFFF, 16));
+        return card;
+    }
 
-        LinearLayout wallRow = new LinearLayout(this);
-        wallRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView pickWall = textBtn("选择壁纸", 13, 0x33FFFFFF, Color.WHITE);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, dp(42), 1);
-        pickWall.setLayoutParams(wlp);
-        wallRow.addView(pickWall);
-        TextView clearWall = textBtn("默认壁纸", 13, 0x22FFFFFF, 0xCCFFFFFF);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(42), 1);
-        clp.leftMargin = dp(8);
-        clearWall.setLayoutParams(clp);
-        wallRow.addView(clearWall);
-        box.addView(wallRow);
-        final AlertDialog[] d0 = new AlertDialog[1];
-        TextView authStatus = tv(loggedIn ? "GitHub 已登录（所有端共用会话）" : "未登录 GitHub：可点下方使用 GitHub 登录，首次自动注册", 12,
-                loggedIn ? 0xFF66DD99 : 0xFFAAAAAA, false);
-        authStatus.setPadding(0, dp(6), 0, dp(6)); box.addView(authStatus);
-        LinearLayout authRow = new LinearLayout(this); authRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView loginBtn = textBtn(loggedIn ? "重新登录" : "GitHub 登录", 13, 0x33FFFFFF, Color.WHITE);
-        loginBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1));
-        authRow.addView(loginBtn);
-        TextView logoutBtn = null;
-        if (loggedIn) {
-            logoutBtn = textBtn("退出登录", 13, 0x22FFFFFF, 0xCCFFFFFF);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, dp(42), 1);
-            llp.leftMargin = dp(8);
-            logoutBtn.setLayoutParams(llp);
-            authRow.addView(logoutBtn);
+    TextView settingsLabel(String text) {
+        TextView t = tv(text, 11, 0x8FFFFFFF, true);
+        t.setLetterSpacing(0.1f);
+        t.setPadding(dp(2), 0, 0, dp(8));
+        return t;
+    }
+
+    /// 卡片底部的一排按钮：labels/权重一致摆放
+    LinearLayout settingsRow(TextView... btns) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < btns.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
+            if (i > 0) lp.leftMargin = dp(8);
+            btns[i].setLayoutParams(lp);
+            row.addView(btns[i]);
         }
-        box.addView(authRow);
-        final AlertDialog[] dialogRef = new AlertDialog[1];
-        AlertDialog d = new AlertDialog.Builder(this).setTitle("设置").setView(box)
-                .setPositiveButton("保存", null).setNegativeButton("取消", null).create();
-        d.setOnShowListener(v -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
-            String b = base.getText().toString().trim();
-            String t = token.getText().toString().trim();
-            if (b.contains("?t=")) {
-                try {
-                    Uri u = Uri.parse(b);
-                    String q = u.getQueryParameter("t");
-                    if (q != null && !q.isEmpty()) t = q;
-                    int cut = b.indexOf('?'); if (cut >= 0) b = b.substring(0, cut);
-                    int hash = b.indexOf('#'); if (hash >= 0) b = b.substring(0, hash);
-                } catch (Exception ignored) {}
+        return row;
+    }
+
+    /// 卡片里的一行说明：左边标签，右边值
+    LinearLayout settingsLine(String label, String value, int valueColor) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(2), dp(2), dp(2), dp(2));
+        TextView l = tv(label, 12, 0x99FFFFFF, false);
+        row.addView(l, new LinearLayout.LayoutParams(-2, -2));
+        TextView v = tv(value, 12, valueColor, false);
+        v.setGravity(Gravity.END);
+        v.setSingleLine(true);
+        v.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, -2, 1);
+        vlp.leftMargin = dp(10);
+        row.addView(v, vlp);
+        return row;
+    }
+
+    void showSettings() {
+        final String session = prefs.getString(KEY_SESSION, "").trim();
+        final boolean loggedIn = !session.isEmpty();
+        final String login = prefs.getString(KEY_LOGIN, "").trim();
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(2), dp(16), dp(8));
+        sv.addView(box, new LinearLayout.LayoutParams(-1, -2));
+
+        // ── 头部：应用名 + 版本 + 登录状态标签
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.addView(tv("潇潇乐", 20, 0xFFFFFFFF, true));
+        titles.addView(tv("手机遥控 · 电脑端网易云", 11, 0x80FFFFFF, false));
+        head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView stateTag = tv(loggedIn ? "已登录" : "未登录", 11,
+                loggedIn ? 0xFF6BE3A6 : 0x99FFFFFF, true);
+        stateTag.setGravity(Gravity.CENTER);
+        stateTag.setPadding(dp(11), dp(5), dp(11), dp(5));
+        stateTag.setBackground(loggedIn
+                ? rounded(0x2A6BE3A6, 0x666BE3A6, 22)
+                : rounded(0x1AFFFFFF, 0x22FFFFFF, 22));
+        head.addView(stateTag);
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(-1, -2);
+        headLp.bottomMargin = dp(14);
+        box.addView(head, headLp);
+
+        // ── 账号
+        LinearLayout accountCard = settingsCard();
+        accountCard.addView(settingsLabel("账号"));
+        accountCard.addView(settingsLine("GitHub",
+                loggedIn ? (login.isEmpty() ? "已登录" : login) : "未登录",
+                loggedIn ? 0xFF6BE3A6 : 0x88FFFFFF));
+        TextView accountHint = tv("手机端只需要登录 GitHub，不用填 IP 和口令；登录后自动带出账号下全部设备。",
+                11, 0x80FFFFFF, false);
+        accountHint.setPadding(dp(2), dp(6), dp(2), dp(10));
+        accountCard.addView(accountHint);
+        TextView loginBtn = textBtn(loggedIn ? "重新登录" : "GitHub 登录", 13, 0xFF3A2C55, 0xFFFFFFFF);
+        if (loggedIn) {
+            TextView logoutBtn = textBtn("退出登录", 13, 0x14FFFFFF, 0xCCFFFFFF);
+            accountCard.addView(settingsRow(loginBtn, logoutBtn));
+            box.addView(accountCard, cardLp());
+
+            // ── 当前设备
+            LinearLayout deviceCard = settingsCard();
+            String devName = prefs.getString(KEY_DEVICE_NAME, "").trim();
+            String devType = prefs.getString(KEY_DEVICE_TYPE, "").trim();
+            String devBase = prefs.getString(KEY_BASE, "").trim();
+            deviceCard.addView(settingsLabel("当前设备"));
+            LinearLayout nameRow = new LinearLayout(this);
+            nameRow.setOrientation(LinearLayout.HORIZONTAL);
+            nameRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nameTv = tv(devName.isEmpty() ? "还没有选中设备" : devName, 16, 0xFFFFFFFF, true);
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            nameRow.addView(nameTv, new LinearLayout.LayoutParams(0, -2, 1));
+            if (!devType.isEmpty()) {
+                TextView typeTag = tv(devType, 11, 0xCCFFFFFF, true);
+                typeTag.setGravity(Gravity.CENTER);
+                typeTag.setPadding(dp(9), dp(4), dp(9), dp(4));
+                typeTag.setBackground(rounded(0x1AFFFFFF, 0x22FFFFFF, 20));
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+                tlp.leftMargin = dp(8);
+                nameRow.addView(typeTag, tlp);
             }
-            if (b.endsWith("/")) b = b.substring(0, b.length() - 1);
-            if (b.isEmpty()) { base.setError("地址不能为空"); return; }
-            SharedPreferences.Editor ed = prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, t);
-            if (!t.isEmpty()) ed.remove(KEY_SESSION);
-            ed.apply();
-            rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis(); modeDesired = null; modeBusy = false;
-            render(); d.dismiss();
-            if (t.isEmpty() && TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) toast("请使用 GitHub 登录或填写旧访问口令");
-        }));
+            deviceCard.addView(nameRow);
+            TextView addr = tv(devBase.isEmpty() ? "登录后自动同步公网地址" : devBase, 11, 0x77FFFFFF, false);
+            addr.setSingleLine(true);
+            addr.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            addr.setPadding(dp(2), dp(4), dp(2), dp(10));
+            deviceCard.addView(addr);
+            TextView switchBtn = textBtn("切换设备", 13, 0x22FFFFFF, 0xFFFFFFFF);
+            TextView renameBtn = textBtn("改设备名", 13, 0x14FFFFFF, 0xCCFFFFFF);
+            deviceCard.addView(settingsRow(switchBtn, renameBtn));
+            box.addView(deviceCard, cardLp());
+
+            // ── 外观
+            LinearLayout lookCard = settingsCard();
+            lookCard.addView(settingsLabel("外观"));
+            TextView pickWall = textBtn("选择壁纸", 13, 0x22FFFFFF, 0xFFFFFFFF);
+            TextView clearWall = textBtn("默认壁纸", 13, 0x14FFFFFF, 0xCCFFFFFF);
+            lookCard.addView(settingsRow(pickWall, clearWall));
+            box.addView(lookCard, cardLp());
+
+            // ── 版本
+            LinearLayout verCard = settingsCard();
+            verCard.addView(settingsLabel("版本"));
+            verCard.addView(settingsLine("当前版本", appVersion(), 0xCCFFFFFF));
+            TextView updateBtn = textBtn("检查更新", 13, 0x22FFFFFF, 0xFFFFFFFF);
+            LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(-1, dp(40));
+            ulp.topMargin = dp(10);
+            updateBtn.setLayoutParams(ulp);
+            verCard.addView(updateBtn);
+            box.addView(verCard, cardLp());
+
+            loginBtn.setOnClickListener(v -> { d0.dismiss(); startGithubLogin(); });
+            logoutBtn.setOnClickListener(v -> { d0.dismiss(); logoutGithub(); });
+            switchBtn.setOnClickListener(v -> { d0.dismiss(); showDevicePicker(); });
+            renameBtn.setOnClickListener(v -> {
+                String id = prefs.getString(KEY_DEVICE_ID, "").trim();
+                if (id.isEmpty()) { toast("还没有选中设备"); return; }
+                d0.dismiss();
+                showRenameDialog(id, prefs.getString(KEY_DEVICE_NAME, "").trim());
+            });
+            pickWall.setOnClickListener(v -> {
+                d0.dismiss();
+                Intent it = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                it.addCategory(Intent.CATEGORY_OPENABLE);
+                it.setType("image/*");
+                startActivityForResult(it, 1001);
+            });
+            clearWall.setOnClickListener(v -> {
+                prefs.edit().remove("wallpaper").apply();
+                wallpaperView.setVisibility(View.GONE);
+                wallpaperView.setImageDrawable(null);
+                mainBg.setVisibility(View.VISIBLE);
+                d0.dismiss();
+            });
+            updateBtn.setOnClickListener(v -> checkUpdate(true));
+        } else {
+            TextView loginOnly = textBtn("用 GitHub 登录", 13, 0xFF3A2C55, 0xFFFFFFFF);
+            accountCard.addView(loginOnly);
+            box.addView(accountCard, cardLp());
+            loginOnly.setOnClickListener(v -> { d0.dismiss(); startGithubLogin(); });
+
+            LinearLayout verCard = settingsCard();
+            verCard.addView(settingsLabel("版本"));
+            verCard.addView(settingsLine("当前版本", appVersion(), 0xCCFFFFFF));
+            TextView updateBtn = textBtn("检查更新", 13, 0x22FFFFFF, 0xFFFFFFFF);
+            LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(-1, dp(40));
+            ulp.topMargin = dp(10);
+            updateBtn.setLayoutParams(ulp);
+            verCard.addView(updateBtn);
+            box.addView(verCard, cardLp());
+            updateBtn.setOnClickListener(v -> checkUpdate(true));
+        }
+
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setView(sv)
+                .setNegativeButton("关闭", null).create();
+        d0 = d;
         d.show();
-        d0[0] = d;
-        dialogRef[0] = d;
-        if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(rounded(0xEE1B1828, 0x44FFFFFF, 22));
-        loginBtn.setOnClickListener(v -> {
-            String b = base.getText().toString().trim();
-            if (b.isEmpty()) { base.setError("地址不能为空"); return; }
-            prefs.edit().putString(KEY_BASE, b).apply();
-            d.dismiss();
-            startGithubLogin(b);
-        });
-        if (logoutBtn != null) logoutBtn.setOnClickListener(v -> { d.dismiss(); logoutGithub(); });
-        pickWall.setOnClickListener(v -> {
-            d.dismiss();
-            Intent it = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            it.addCategory(Intent.CATEGORY_OPENABLE);
-            it.setType("image/*");
-            startActivityForResult(it, 1001);
-        });
-        clearWall.setOnClickListener(v -> {
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("wallpaper").apply();
-            wallpaperView.setVisibility(View.GONE);
-            wallpaperView.setImageDrawable(null);
-            mainBg.setVisibility(View.VISIBLE);
-            d.dismiss();
-        });
+        if (d.getWindow() != null) {
+            d.getWindow().setBackgroundDrawable(rounded(0xFF16131F, 0x33FFFFFF, 20));
+            d.getWindow().setLayout(dp(360), -2);
+            d.getWindow().setDimAmount(0.6f);
+        }
+    }
+
+    AlertDialog d0;
+
+    LinearLayout.LayoutParams cardLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(10);
+        return lp;
     }
 
     @Override
