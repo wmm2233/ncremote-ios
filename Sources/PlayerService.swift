@@ -138,7 +138,7 @@ final class PlayerService: ObservableObject {
                 _ = first
             }
         } catch {
-            devices = []
+            // 切到 Windows 后该服务未必有 /api/devices；保留已同步列表，方便切回。
         }
     }
 

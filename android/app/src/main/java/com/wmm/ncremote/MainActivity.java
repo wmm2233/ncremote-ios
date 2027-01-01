@@ -903,8 +903,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(root + path).openConnection();
             c.setConnectTimeout(6000); c.setReadTimeout((int) timeout);
             c.setRequestMethod(method);
-            String credential = session.isEmpty() ? token : session;
-            c.setRequestProperty("X-Auth-Token", credential);
+            if (!token.isEmpty()) c.setRequestProperty("X-Auth-Token", token);
             if (!session.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + session);
             c.setRequestProperty("Accept", "application/json");
             if (body != null || "POST".equals(method)) {

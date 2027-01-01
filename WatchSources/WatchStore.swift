@@ -176,8 +176,7 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         }
         var req = URLRequest(url: url)
         req.timeoutInterval = timeout
-        let credential = session.isEmpty ? token : session
-        req.setValue(credential, forHTTPHeaderField: "X-Auth-Token")
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Auth-Token") }
         if !session.isEmpty { req.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization") }
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -192,8 +191,7 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         guard hasLogin else { message = "请在 iPhone 上登录"; return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        let credential = session.isEmpty ? token : session
-        req.setValue(credential, forHTTPHeaderField: "X-Auth-Token")
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Auth-Token") }
         if !session.isEmpty { req.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization") }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
