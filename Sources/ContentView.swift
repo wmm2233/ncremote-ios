@@ -687,42 +687,18 @@ struct SettingsView: View {
     @ObservedObject var theme: Customization
     @Environment(\.dismiss) private var dismiss
 
-    @State private var addressField = ""
-    @State private var baseField = ""
-    @State private var tokenField = ""
+    // 只使用 GitHub 登录；首次登录固定走 Mac 登录入口，随后从账号同步设备列表。
+    private let entryBase = "https://wmm2233-mac-2026.loca.lt"
     @StateObject private var githubAuth = GitHubAuthSession()
     @State private var authError = ""
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("粘贴电脑上的访问地址") {
-                    TextField("http://192.168.1.222:8000/?t=xxx", text: $addressField)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    Button("解析并填入") {
-                        settings.applyPastedAddress(addressField)
-                        baseField = settings.base
-                        tokenField = settings.token
-                    }
-                }
-
-                Section("手动填写") {
-                    TextField("服务地址，如 http://192.168.1.222:8000", text: $baseField)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    TextField("访问口令", text: $tokenField)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-
                 Section("GitHub 登录") {
                     if settings.session.isEmpty {
                         Button {
-                            let b = baseField.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !b.isEmpty else { authError = "请先填写服务地址"; return }
+                            let b = entryBase
                             authError = ""
                             githubAuth.signIn(base: b) { result in
                                 Task { @MainActor in
@@ -767,15 +743,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button("保存并连接") {
-                        settings.base = baseField.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let legacy = tokenField.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !legacy.isEmpty { settings.session = "" }
-                        settings.token = legacy
-                        service.start()
-                        service.refreshMode()
-                        dismiss()
-                    }
                     Button("断开 / 停止后台媒体控制", role: .destructive) {
                         service.stop()
                     }
@@ -818,7 +785,7 @@ struct SettingsView: View {
                     AppIconPicker()
                 }
 
-                Section("版本 2.5 · 潇潇乐") {
+                Section("版本 2.9.4 · 潇潇乐") {
                     Text("只需要电脑端运行 server.py（8000 端口），歌单、播放模式、进度条拖动都在这一路里。界面已按 iOS 26 官方 Liquid Glass 接口适配。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -831,8 +798,6 @@ struct SettingsView: View {
                 }
             }
             .onAppear {
-                baseField = settings.base
-                tokenField = settings.token
                 if !settings.session.isEmpty {
                     Task { await service.loadDevices() }
                 }
