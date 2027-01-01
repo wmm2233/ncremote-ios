@@ -2016,6 +2016,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/health":
             self._send_json({"ok": True, "version": APP_VERSION, "auth": "github" if self._oauth_enabled() else "token"})
             return
+        if route == "/auth/github/device/poll":
+            self._handle_device_poll(parsed)
+            return
         if route == "/auth/github":
             self._handle_auth_github(parsed)
             return
@@ -2299,6 +2302,19 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         redirect_uri = (query.get("redirect_uri") or [""])[0].strip()
         redirect_uri = auth_system.safe_redirect(redirect_uri)
+        cfg = auth_system.get_config(AUTH_CONFIG)
+        if not cfg.get("client_secret"):
+            # 没有 client_secret 时使用 GitHub Device Flow；客户端仍打开同一个登录 URL。
+            try:
+                flow = auth_system.start_device_flow(AUTH_CONFIG, APP_DIR, redirect_uri)
+            except auth_system.AuthError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 503)
+                return
+            if self._wants_json():
+                self._send_json({"ok": True, "device_flow": True, **flow})
+                return
+            self._send_device_page(flow)
+            return
         try:
             url = auth_system.authorize_url(AUTH_CONFIG, APP_DIR, redirect_uri)
         except auth_system.AuthError as exc:
@@ -2308,6 +2324,32 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "auth_url": url, "callback_url": auth_system.callback_url(AUTH_CONFIG)})
         else:
             self._send_redirect(url)
+
+    def _send_device_page(self, flow):
+        flow_id = html.escape(str(flow.get("flow") or ""), quote=True)
+        code = html.escape(str(flow.get("user_code") or ""))
+        uri = html.escape(str(flow.get("verification_uri") or "https://github.com/login/device"), quote=True)
+        interval = max(5, int(flow.get("interval") or 5))
+        page = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>潇潇乐 · GitHub 登录</title>
+<style>body{background:#0d0b16;color:#fff;font-family:-apple-system,sans-serif;padding:32px;line-height:1.6}h1{font-size:26px}code{font-size:34px;letter-spacing:4px;background:#221f35;padding:12px 18px;border-radius:12px;display:inline-block}a.btn{display:inline-block;margin-top:16px;padding:12px 18px;background:#e63963;color:#fff;text-decoration:none;border-radius:12px}p{color:#bbb}</style></head>
+<body><h1>潇潇乐 · GitHub 登录</h1><p>请在 GitHub 输入下面的验证码：</p><p><code>__CODE__</code></p>
+<a class="btn" href="__URI__" target="_blank" rel="noopener">打开 GitHub 授权</a>
+<p>授权完成后本页面会自动返回潇潇乐。</p><p id="msg"></p>
+<script>
+const flow='__FLOW__';
+setInterval(async()=>{try{const r=await fetch('/auth/github/device/poll?flow='+encodeURIComponent(flow));const j=await r.json();if(j.status==='ok'&&j.redirect){location.href=j.redirect;}else if(j.status==='expired'){document.getElementById('msg').textContent='验证码过期，请回到潇潇乐重新登录';}}catch(e){}},__INTERVAL__*1000);
+</script></body></html>"""
+        page = page.replace("__CODE__", code).replace("__URI__", uri).replace("__FLOW__", flow_id).replace("__INTERVAL__", str(interval))
+        self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+    def _handle_device_poll(self, parsed):
+        flow = (parse_qs(parsed.query).get("flow") or [""])[0].strip()
+        try:
+            result = auth_system.poll_device_flow(AUTH_CONFIG, APP_DIR, flow)
+        except auth_system.AuthError as exc:
+            self._send_json({"status": "error", "error": str(exc)}, 400)
+            return
+        self._send_json(result)
 
     def _handle_oauth_callback(self, parsed):
         if not self._oauth_enabled():

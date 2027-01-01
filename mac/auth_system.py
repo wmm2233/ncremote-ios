@@ -60,6 +60,20 @@ def init_db(app_dir):
                 expires_at INTEGER NOT NULL
             )"""
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS device_flows (
+                flow_id TEXT PRIMARY KEY,
+                device_code TEXT NOT NULL,
+                user_code TEXT NOT NULL DEFAULT '',
+                verification_uri TEXT NOT NULL DEFAULT '',
+                interval INTEGER NOT NULL DEFAULT 5,
+                redirect_uri TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                token TEXT
+            )"""
+        )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)")
         conn.commit()
 
@@ -81,6 +95,7 @@ def get_config(config=None):
     return {
         "client_id": pick("GITHUB_CLIENT_ID", "github_client_id"),
         "client_secret": pick("GITHUB_CLIENT_SECRET", "github_client_secret"),
+        "device_flow": (pick("GITHUB_DEVICE_FLOW", "github_device_flow").lower() in ("1", "true", "yes", "on")),
         "session_secret": pick("SESSION_SECRET", "session_secret"),
         "callback_url": pick("CALLBACK_URL", "callback_url"),
         "allowed_ids": pick("GITHUB_ALLOWED_IDS", "github_allowed_ids"),
@@ -90,7 +105,7 @@ def get_config(config=None):
 
 def is_configured(config=None):
     c = get_config(config)
-    return bool(c["client_id"] and c["client_secret"])
+    return bool(c["client_id"] and (c["client_secret"] or c["device_flow"]))
 
 
 def callback_url(config=None):
@@ -120,6 +135,7 @@ def cleanup_states(app_dir):
     with _connect(app_dir) as conn:
         conn.execute("DELETE FROM oauth_states WHERE expires_at < ?", (now,))
         conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+        conn.execute("DELETE FROM device_flows WHERE expires_at < ?", (now,))
         conn.commit()
 
 
@@ -311,6 +327,96 @@ def complete_login(config, app_dir, state, code):
     long_lived = bool(allowed)
     token, expires = create_session(app_dir, user["id"], long_lived)
     return {"token": token, "expires_at": expires, "user": user, "redirect_uri": redirect_uri, "long_lived": long_lived}
+
+
+def start_device_flow(config, app_dir, redirect_uri=""):
+    """启动 GitHub Device Flow，返回展示给用户的 code 与轮询 flow_id。"""
+    c = get_config(config)
+    if not c["client_id"]:
+        raise AuthError("服务端尚未配置 GITHUB_CLIENT_ID")
+    try:
+        resp = requests.post(
+            "https://github.com/login/device/code",
+            data={"client_id": c["client_id"], "scope": "read:user,user:email"},
+            headers={"Accept": "application/json"},
+            timeout=20,
+            proxies=_request_proxies(),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as exc:
+        raise AuthError("申请 GitHub 设备验证码失败: %s" % exc)
+    device_code = data.get("device_code")
+    user_code = data.get("user_code")
+    if not device_code or not user_code:
+        raise AuthError("GitHub 未返回设备验证码: %s" % (data.get("error_description") or data.get("error") or "unknown"))
+    now = int(time.time())
+    flow_id = secrets.token_urlsafe(24)
+    interval = int(data.get("interval") or 5)
+    expires = now + int(data.get("expires_in") or 900)
+    with _connect(app_dir) as conn:
+        conn.execute(
+            """INSERT INTO device_flows(flow_id, device_code, user_code, verification_uri, interval, redirect_uri, created_at, expires_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (flow_id, device_code, user_code, data.get("verification_uri") or "https://github.com/login/device",
+             interval, redirect_uri or "", now, expires),
+        )
+        conn.commit()
+    return {"flow": flow_id, "user_code": user_code,
+            "verification_uri": data.get("verification_uri") or "https://github.com/login/device",
+            "interval": interval, "expires_in": int(data.get("expires_in") or 900)}
+
+
+def poll_device_flow(config, app_dir, flow_id):
+    """轮询 GitHub Device Flow；授权后自动注册并返回 redirect/token。"""
+    if not flow_id:
+        raise AuthError("缺少 flow")
+    now = int(time.time())
+    with _connect(app_dir) as conn:
+        row = conn.execute("SELECT * FROM device_flows WHERE flow_id = ?", (flow_id,)).fetchone()
+    if not row:
+        raise AuthError("设备登录流程不存在或已过期")
+    if row["status"] == "done" and row["token"]:
+        redirect_uri = safe_redirect(row["redirect_uri"])
+        return {"status": "ok", "token": row["token"],
+                "redirect": append_token(redirect_uri, row["token"], flow_id) if redirect_uri else ""}
+    if int(row["expires_at"]) < now:
+        with _connect(app_dir) as conn:
+            conn.execute("UPDATE device_flows SET status = 'expired' WHERE flow_id = ?", (flow_id,))
+            conn.commit()
+        raise AuthError("设备登录已过期，请重新发起")
+    c = get_config(config)
+    try:
+        resp = requests.post(
+            "https://github.com/login/oauth/access_token",
+            data={"client_id": c["client_id"], "device_code": row["device_code"],
+                  "grant_type": "urn:ietf:params:oauth:grant-type:device_code"},
+            headers={"Accept": "application/json"},
+            timeout=20,
+            proxies=_request_proxies(),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as exc:
+        raise AuthError("轮询 GitHub 授权失败: %s" % exc)
+    access = data.get("access_token")
+    if not access:
+        err = data.get("error") or ""
+        if err in ("authorization_pending", "slow_down", "expired_token"):
+            return {"status": "pending" if err != "expired_token" else "expired", "error": err}
+        raise AuthError("GitHub 授权未完成: %s" % (data.get("error_description") or err or "unknown"))
+    profile = fetch_github_user(access)
+    allowed = _allowed_ids(config)
+    if allowed and profile["github_id"] not in allowed:
+        raise AuthError("此 GitHub 账号不在服务端白名单中")
+    user = upsert_user(app_dir, profile)
+    token, expires = create_session(app_dir, user["id"], bool(allowed))
+    with _connect(app_dir) as conn:
+        conn.execute("UPDATE device_flows SET status = 'done', token = ? WHERE flow_id = ?", (token, flow_id))
+        conn.commit()
+    redirect_uri = safe_redirect(row["redirect_uri"])
+    return {"status": "ok", "token": token, "expires_at": expires, "user": user,
+            "redirect": append_token(redirect_uri, token, flow_id) if redirect_uri else ""}
 
 
 def safe_redirect(uri):

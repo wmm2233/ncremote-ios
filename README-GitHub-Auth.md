@@ -14,6 +14,12 @@ GitHub → Settings → Developer settings → OAuth Apps → New OAuth App：
 把 Client ID / Client Secret 写入服务端同目录 `.env`（可从 `.env.example` 复制）。
 `GITHUB_CLIENT_SECRET` 只在服务端使用，不会下发给客户端。
 
+## 1.1 无 Client Secret 的 Device Flow（可选）
+
+首次配置也可不填写 `GITHUB_CLIENT_SECRET`：在 GitHub OAuth App 设置中勾选 **Enable Device Flow**，
+并在 `.env` 设置 `GITHUB_DEVICE_FLOW=1`。客户端打开 `/auth/github` 后会显示 8 位验证码，
+用户在 GitHub 输入并授权后自动完成登录；iOS/Android 不需要额外改动。
+
 ## 2. 启动
 
 ```bash
