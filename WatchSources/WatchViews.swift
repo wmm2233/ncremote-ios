@@ -4,10 +4,28 @@ struct WatchRootView: View {
     @EnvironmentObject var store: WatchStore
 
     var body: some View {
-        NavigationStack {
-            menuList
+        NavigationView {
+            if store.hasLogin {
+                menuList
+                    .navigationTitle("潇潇乐")
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.secondary)
+                    Text("请在 iPhone 上登录")
+                        .font(.system(size: 14, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                    Text("打开潇潇乐，在设置里使用 GitHub 登录")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 8)
                 .navigationTitle("潇潇乐")
+            }
         }
+        .navigationViewStyle(.stack)
     }
 
     private var menuList: some View {
@@ -41,12 +59,12 @@ struct WatchRootView: View {
                 Label("资料库", systemImage: "music.note.list")
             }
         }
-        .listStyle(.carousel)
     }
 }
 
 struct WatchSearchView: View {
     @EnvironmentObject var store: WatchStore
+    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var showKeyboard = false
     let openKeyboard: Bool
@@ -60,7 +78,9 @@ struct WatchSearchView: View {
             if showKeyboard {
                 WatchKeyboardView(text: $query,
                                   onSubmit: { showKeyboard = false; runSearch() },
-                                  onCancel: { showKeyboard = false })
+                                  onCancel: {
+                                      if openKeyboard { dismiss() } else { showKeyboard = false }
+                                  })
             } else {
                 List {
                     HStack(spacing: 6) {
@@ -232,26 +252,56 @@ struct WatchTrackRow: View {
     }
 }
 
+@MainActor
+final class WatchImageLoader: ObservableObject {
+    @Published var image: UIImage?
+    private static let cache = NSCache<NSString, UIImage>()
+    private var current: String?
+
+    func load(_ urlString: String) async {
+        guard let url = watchHighRes(urlString) else {
+            image = nil
+            current = nil
+            return
+        }
+        if current == urlString, image != nil { return }
+        current = urlString
+        let key = url.absoluteString as NSString
+        if let cached = Self.cache.object(forKey: key) {
+            image = cached
+            return
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard !Task.isCancelled,
+                  (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
+                  let img = UIImage(data: data) else { return }
+            Self.cache.setObject(img, forKey: key)
+            image = img
+        } catch {
+            // Keep previous artwork; placeholder is shown until a retry succeeds.
+        }
+    }
+}
+
 struct WatchCover: View {
     let url: String
     let size: CGFloat
+    @StateObject private var loader = WatchImageLoader()
 
     var body: some View {
         Group {
-            if let u = watchHighRes(url) {
-                AsyncImage(url: u) { phase in
-                    if let img = phase.image {
-                        img.resizable().scaledToFill()
-                    } else {
-                        coverPlaceholder
-                    }
-                }
+            if let img = loader.image {
+                Image(uiImage: img).resizable().scaledToFill()
             } else {
                 coverPlaceholder
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.18, style: .continuous))
+        .task(id: url) {
+            await loader.load(url)
+        }
     }
 
     private var coverPlaceholder: some View {
@@ -380,7 +430,6 @@ struct WatchLibraryView: View {
                 Label("我喜欢的音乐", systemImage: "heart.fill")
             }
         }
-        .listStyle(.carousel)
         .navigationTitle("资料库")
     }
 }

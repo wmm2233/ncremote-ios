@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     static final String PREFS = "ncr_android";
     static final String KEY_BASE = "base";
     static final String KEY_TOKEN = "token";
+    static final String KEY_SESSION = "session";
 
     SharedPreferences prefs;
     Handler ui = new Handler(Looper.getMainLooper());
@@ -174,15 +175,65 @@ public class MainActivity extends Activity {
         initMediaSession();
         stateAt = System.currentTimeMillis();
         startPolling();
-        if (TextUtils.isEmpty(prefs.getString(KEY_BASE, "")) || TextUtils.isEmpty(prefs.getString(KEY_TOKEN, ""))) {
+        handleAuthCallback(getIntent());
+        if (TextUtils.isEmpty(prefs.getString(KEY_BASE, ""))
+                || (TextUtils.isEmpty(prefs.getString(KEY_SESSION, "")) && TextUtils.isEmpty(prefs.getString(KEY_TOKEN, "")))) {
             ui.postDelayed(this::showSettings, 500);
         }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAuthCallback(intent);
+    }
+
+    /// 浏览器在 GitHub 授权后回到 ncremote://auth/callback?token=...。
+    void handleAuthCallback(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        Uri data = intent.getData();
+        if (!"ncremote".equals(data.getScheme())) return;
+        String token = data.getQueryParameter("token");
+        String err = data.getQueryParameter("error");
+        if (!TextUtils.isEmpty(err)) { toast("GitHub 登录失败: " + err); return; }
+        if (TextUtils.isEmpty(token)) return;
+        String base = prefs.getString(KEY_BASE, "").trim();
+        if (base.isEmpty()) { toast("请先在设置中填写服务地址"); return; }
+        prefs.edit().putString(KEY_SESSION, token).remove(KEY_TOKEN).apply();
+        rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis();
+        modeDesired = null; modeBusy = false;
+        startPolling();
+        render();
+        toast("GitHub 登录成功");
+    }
+
+    void startGithubLogin(String base) {
+        String b = base == null ? "" : base.trim();
+        if (b.endsWith("/")) b = b.substring(0, b.length() - 1);
+        if (b.isEmpty()) { toast("请先填写服务地址"); return; }
+        try {
+            Uri uri = Uri.parse(b + "/auth/github?redirect_uri=" + Uri.encode("ncremote://auth/callback"));
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (Exception e) { toast("无法打开浏览器: " + e.getMessage()); }
+    }
+
+    void logoutGithub() {
+        String oldBase = prefs.getString(KEY_BASE, "").trim();
+        String oldSession = prefs.getString(KEY_SESSION, "").trim();
+        prefs.edit().remove(KEY_SESSION).remove(KEY_TOKEN).apply();
+        rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis();
+        render();
+        if (!oldBase.isEmpty() && !oldSession.isEmpty()) {
+            new Thread(() -> { try { new Api(oldBase, "", oldSession).post("/auth/logout", new JSONObject()); } catch (Exception ignored) {} }).start();
+        }
+        toast("已退出 GitHub 登录");
     }
 
     void rebuildApi() {
         String base = prefs.getString(KEY_BASE, "").trim();
         String token = prefs.getString(KEY_TOKEN, "").trim();
-        api = base.isEmpty() ? null : new Api(base, token);
+        String session = prefs.getString(KEY_SESSION, "").trim();
+        api = (base.isEmpty() || (session.isEmpty() && token.isEmpty())) ? null : new Api(base, token, session);
         if (base.isEmpty()) state.connected = false;
     }
 
@@ -803,10 +854,12 @@ public class MainActivity extends Activity {
     // ====================== Network / state ======================
 
     static class Api {
-        final String base, token;
-        Api(String base, String token) {
+        final String base, token, session;
+        Api(String base, String token) { this(base, token, ""); }
+        Api(String base, String token, String session) {
             this.base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
             this.token = token == null ? "" : token;
+            this.session = session == null ? "" : session;
         }
         String bridgeBase() {
             try {
@@ -819,7 +872,9 @@ public class MainActivity extends Activity {
             HttpURLConnection c = (HttpURLConnection) new URL(root + path).openConnection();
             c.setConnectTimeout(6000); c.setReadTimeout((int) timeout);
             c.setRequestMethod(method);
-            c.setRequestProperty("X-Auth-Token", token);
+            String credential = session.isEmpty() ? token : session;
+            c.setRequestProperty("X-Auth-Token", credential);
+            if (!session.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + session);
             c.setRequestProperty("Accept", "application/json");
             if (body != null || "POST".equals(method)) {
                 c.setDoOutput(true);
@@ -1392,6 +1447,8 @@ public class MainActivity extends Activity {
         box.addView(base); box.addView(token);
         TextView tip = tv("也可以直接粘贴完整地址：https://…/?t=口令", 12, 0xFFAAAAAA, false);
         tip.setPadding(0, dp(8), 0, 0); box.addView(tip);
+        boolean loggedIn = !TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""));
+
         LinearLayout wallRow = new LinearLayout(this);
         wallRow.setOrientation(LinearLayout.HORIZONTAL);
         TextView pickWall = textBtn("选择壁纸", 13, 0x33FFFFFF, Color.WHITE);
@@ -1404,6 +1461,23 @@ public class MainActivity extends Activity {
         clearWall.setLayoutParams(clp);
         wallRow.addView(clearWall);
         box.addView(wallRow);
+        TextView authStatus = tv(loggedIn ? "GitHub 已登录（所有端共用会话）" : "未登录 GitHub：可点下方使用 GitHub 登录，首次自动注册", 12,
+                loggedIn ? 0xFF66DD99 : 0xFFAAAAAA, false);
+        authStatus.setPadding(0, dp(6), 0, dp(6)); box.addView(authStatus);
+        LinearLayout authRow = new LinearLayout(this); authRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView loginBtn = textBtn(loggedIn ? "重新登录" : "GitHub 登录", 13, 0x33FFFFFF, Color.WHITE);
+        loginBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1));
+        authRow.addView(loginBtn);
+        TextView logoutBtn = null;
+        if (loggedIn) {
+            logoutBtn = textBtn("退出登录", 13, 0x22FFFFFF, 0xCCFFFFFF);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, dp(42), 1);
+            llp.leftMargin = dp(8);
+            logoutBtn.setLayoutParams(llp);
+            authRow.addView(logoutBtn);
+        }
+        box.addView(authRow);
+        final AlertDialog[] dialogRef = new AlertDialog[1];
         AlertDialog d = new AlertDialog.Builder(this).setTitle("设置").setView(box)
                 .setPositiveButton("保存", null).setNegativeButton("取消", null).create();
         d.setOnShowListener(v -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
@@ -1420,13 +1494,24 @@ public class MainActivity extends Activity {
             }
             if (b.endsWith("/")) b = b.substring(0, b.length() - 1);
             if (b.isEmpty()) { base.setError("地址不能为空"); return; }
-            prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, t).apply();
+            SharedPreferences.Editor ed = prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, t);
+            if (!t.isEmpty()) ed.remove(KEY_SESSION);
+            ed.apply();
             rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis(); modeDesired = null; modeBusy = false;
             render(); d.dismiss();
-            if (t.isEmpty()) toast("口令为空，可能无法通过认证");
+            if (t.isEmpty() && TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) toast("请使用 GitHub 登录或填写旧访问口令");
         }));
         d.show();
+        dialogRef[0] = d;
         if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(rounded(0xEE1B1828, 0x44FFFFFF, 22));
+        loginBtn.setOnClickListener(v -> {
+            String b = base.getText().toString().trim();
+            if (b.isEmpty()) { base.setError("地址不能为空"); return; }
+            prefs.edit().putString(KEY_BASE, b).apply();
+            d.dismiss();
+            startGithubLogin(b);
+        });
+        if (logoutBtn != null) logoutBtn.setOnClickListener(v -> { d.dismiss(); logoutGithub(); });
         pickWall.setOnClickListener(v -> {
             d.dismiss();
             Intent it = new Intent(Intent.ACTION_OPEN_DOCUMENT);

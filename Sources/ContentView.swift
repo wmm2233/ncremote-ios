@@ -74,7 +74,7 @@ struct ContentView: View {
                             : [Color(red: 1.0, green: 0.42, blue: 0.34), Color(red: 0.93, green: 0.15, blue: 0.30)])
         }
         .task {
-            if settings.base.isEmpty || settings.token.isEmpty {
+            if settings.base.isEmpty || !settings.hasLogin {
                 showSettings = true
             } else {
                 service.start()
@@ -690,6 +690,8 @@ struct SettingsView: View {
     @State private var addressField = ""
     @State private var baseField = ""
     @State private var tokenField = ""
+    @StateObject private var githubAuth = GitHubAuthSession()
+    @State private var authError = ""
 
     var body: some View {
         NavigationStack {
@@ -716,10 +718,57 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
                 }
 
+                Section("GitHub 登录") {
+                    if settings.session.isEmpty {
+                        Button {
+                            let b = baseField.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !b.isEmpty else { authError = "请先填写服务地址"; return }
+                            authError = ""
+                            githubAuth.signIn(base: b) { result in
+                                Task { @MainActor in
+                                    switch result {
+                                    case .success(let token):
+                                        settings.base = b
+                                        settings.session = token
+                                        settings.token = ""
+                                        service.start()
+                                        service.refreshMode()
+                                        dismiss()
+                                    case .failure(let err):
+                                        authError = err.localizedDescription
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if githubAuth.busy { ProgressView().controlSize(.small) }
+                                Text(githubAuth.busy ? "等待 GitHub 授权…" : "使用 GitHub 登录")
+                            }
+                        }
+                        if !authError.isEmpty || !githubAuth.error.isEmpty {
+                            Text(authError.isEmpty ? githubAuth.error : authError)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                        Text("首次登录会自动注册；登录一次后自动续用，Watch 会跟随 iPhone 登录态。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Label("已登录 GitHub", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Button("退出 GitHub 登录", role: .destructive) {
+                            service.logout()
+                            dismiss()
+                        }
+                    }
+                }
+
                 Section {
                     Button("保存并连接") {
                         settings.base = baseField.trimmingCharacters(in: .whitespacesAndNewlines)
-                        settings.token = tokenField.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let legacy = tokenField.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !legacy.isEmpty { settings.session = "" }
+                        settings.token = legacy
                         service.start()
                         service.refreshMode()
                         dismiss()

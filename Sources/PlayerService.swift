@@ -9,15 +9,21 @@ import UIKit
 final class AppSettings: ObservableObject {
     @Published var base: String { didSet { UserDefaults.standard.set(base, forKey: Keys.base) } }
     @Published var token: String { didSet { UserDefaults.standard.set(token, forKey: Keys.token) } }
+    /// GitHub OAuth 签发的本站 session token；非空时优先于旧访问口令。
+    @Published var session: String { didSet { UserDefaults.standard.set(session, forKey: Keys.session) } }
 
     private enum Keys {
         static let base = "ncr.base"
         static let token = "ncr.token"
+        static let session = "ncr.session"
     }
+
+    var hasLogin: Bool { !session.isEmpty || !token.isEmpty }
 
     init() {
         base = UserDefaults.standard.string(forKey: Keys.base) ?? ""
         token = UserDefaults.standard.string(forKey: Keys.token) ?? ""
+        session = UserDefaults.standard.string(forKey: Keys.session) ?? ""
     }
 
     /// 支持直接粘贴带 ?t= 的完整网页地址
@@ -26,6 +32,7 @@ final class AppSettings: ObservableObject {
         guard var comps = URLComponents(string: trimmed) else { return }
         if let t = comps.queryItems?.first(where: { $0.name == "t" })?.value, !t.isEmpty {
             token = t
+            session = ""
         }
         comps.query = nil
         comps.fragment = nil
@@ -94,13 +101,15 @@ final class PlayerService: ObservableObject {
     private var modeDesired: PlayMode?
     private var modeTask: Task<Void, Never>?
 
+    let sessionRequiredMessage = "请在 iPhone 上登录 GitHub 后使用"
+
     init(settings: AppSettings) {
         self.settings = settings
         configureRemoteCommands()
     }
 
     private var client: RemoteClient {
-        RemoteClient(base: settings.base, token: settings.token,
+        RemoteClient(base: settings.base, token: settings.token, session: settings.session,
                      bridge: Self.bridgeAddress(for: settings.base))
     }
 
@@ -114,10 +123,20 @@ final class PlayerService: ObservableObject {
 
     // MARK: - 生命周期
 
+    /// 退出 GitHub 会话，并通知服务端删除 session。
+    func logout() {
+        let oldClient = client
+        settings.session = ""
+        settings.token = ""
+        stop()
+        status = "已退出登录"
+        Task { await oldClient.logout() }
+    }
+
     func start() {
         guard running == false else { return }
-        guard !settings.base.isEmpty, !settings.token.isEmpty else {
-            status = "请先在设置里填写电脑地址和口令"
+        guard !settings.base.isEmpty, settings.hasLogin else {
+            status = sessionRequiredMessage
             return
         }
         running = true

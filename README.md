@@ -1,4 +1,9 @@
 # 潇潇乐（XiaoLong Music） · iOS 遥控客户端
+
+## GitHub OAuth 鉴权（v2.3 服务端）
+
+服务端支持 GitHub OAuth 登录、首次授权自动注册与全端统一 session；详见 [README-GitHub-Auth.md](README-GitHub-Auth.md)。iOS/Android/Mac/Windows 使用同一套 `/auth/github` 流程，Apple Watch 通过 iPhone 同步 session，不单独登录。
+
 > v2.9.0 起最低支持 iOS 16.0；iOS 16/17 使用系统 `.bar` 材质，iOS 26 才有官方 Liquid Glass。
 
 
@@ -8,28 +13,13 @@
 
 电脑端复用 `server.py` / `tools/v12_bridge.py`，不需要改服务端。
 
-## 成品下载
-
-发行包按两类发布：
-
-- **移动端 · iOS / Android / Apple Watch**：[查看移动端全部下载](https://github.com/wmm2233/ncremote-ios/releases/tag/mobile)
-- **电脑端 · macOS / Windows**：[查看电脑端全部下载](https://github.com/wmm2233/ncremote-ios/releases/tag/desktop)
-
-常用文件直达：
-
-- iOS 未签名 IPA（当前主推 2.9.0）：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/mobile/XiaoLongMusic-2.9.0-unsigned.ipa)
-- Android APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/mobile/XiaoLongMusic-android-1.1.apk)
-- Mac 端 DMG：[潇潇乐-Mac端-2.9.0.dmg](https://github.com/wmm2233/ncremote-ios/releases/download/desktop/XiaoLongMusic-Mac-2.9.0.dmg)
-- Mac 端源码与说明见 [`mac/README-Mac公网.md`](mac/README-Mac公网.md)
-- Mac 版包含菜单栏控制台：重启/关闭服务、复制公网/局域网地址、复制口令、重启网易云、查看日志。
-
 ## v2.9.0 壁纸稳定性 / Mac 公网控制（2026-12）
 
-> 主推未签名 IPA：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/mobile/XiaoLongMusic-2.9.0-unsigned.ipa)
+> 最新未签名 IPA：[潇潇乐-2.9.0-unsigned.ipa](https://github.com/wmm2233/ncremote-ios/releases/download/v2.9.0/XiaoLongMusic-2.9.0-unsigned.ipa)
 
 - 默认极光壁纸改为完全静止，移除循环漂移动画和切页弹动；自定义壁纸按屏幕比例和分辨率自动裁剪，异常尺寸图片不会撑乱布局。
 - 公网隧道（loca.lt）轮询自动降频到 1 秒，避免 localtunnel 的 429 限流；局域网保持 200ms。
-- Mac 端网易云通过 CDP 9222 运行，Mac server 支持网易云 CDP 端口自动发现与系统音量读取。
+- Mac 端网易云通过 GLFriend 参数 + CDP 9222 运行，Mac server 支持网易云 CDP 端口自动发现与系统音量读取。
 - 新增 Mac 端公网启动脚本与 launchd 自启服务，详细见 `README-Mac公网.md`。
 
 ## v2.8 三页播放器 / 壁纸修复（2026-12）
@@ -151,7 +141,7 @@ ios-app/
 
 安卓客户端源码在 `android/`，纯 Java/Android SDK 实现，复用同一个电脑端 `server.py`。
 
-> 当前 APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/mobile/XiaoLongMusic-android-1.1.apk)
+> 当前 APK：[XiaoLongMusic-android-1.1.apk](https://github.com/wmm2233/ncremote-ios/releases/download/android-v1.1/XiaoLongMusic-android-1.1.apk)
 
 ### Android 1.1 更新（2026-12）
 
@@ -173,12 +163,3 @@ gradle assembleDebug
 ```
 
 APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`；GitHub Actions 的 `Build Android APK` 也会上传 debug APK。
-
-
-## Apple Watch 端（watchOS 10+）
-
-- 随 iPhone App 嵌入安装，支持 watchOS 10 及以上（含 Apple Watch Series 7 及以下没有系统键盘的机型）。
-- 首页：搜索（首页专用）、主页、广播、资料库。
-- 播放页：封面、歌名、歌手、上一首/播放暂停/下一首；右上角按钮进入播放顺序与当前歌单；旋转数码表冠调整电脑端音量。
-- 搜索页提供自写键盘，支持基础中文拼音候选（如 `qingtian` → 晴天）和英文字母输入，不依赖系统键盘。
-- 手机端通过 WatchConnectivity 自动同步服务地址和 token。

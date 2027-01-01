@@ -142,12 +142,14 @@ struct ModeState: Decodable {
 final class RemoteClient {
     var base: String
     var token: String
+    var session: String
     /// 增强服务（v12_bridge.py，默认同机 8001 端口），负责歌单曲目、播放模式、备用播放控制
     var bridge: String?
 
-    init(base: String, token: String, bridge: String? = nil) {
+    init(base: String, token: String, session: String = "", bridge: String? = nil) {
         self.base = base
         self.token = token
+        self.session = session
         self.bridge = bridge
     }
 
@@ -166,7 +168,11 @@ final class RemoteClient {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = timeout
-        req.setValue(token, forHTTPHeaderField: "X-Auth-Token")
+        let credential = session.isEmpty ? token : session
+        req.setValue(credential, forHTTPHeaderField: "X-Auth-Token")
+        if !session.isEmpty {
+            req.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization")
+        }
         if let body {
             req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
@@ -191,6 +197,12 @@ final class RemoteClient {
     func send(_ path: String, body: [String: Any]? = nil) async throws {
         guard let req = request(path: path, method: "POST", body: body ?? [:]) else { throw RemoteError.badURL }
         _ = try await data(for: req)
+    }
+
+    /// 注销本站 session；即使网络失败，本地也会清掉 token。
+    func logout() async {
+        guard let req = request(path: "/auth/logout", method: "POST", body: [:], timeout: 5) else { return }
+        _ = try? await data(for: req)
     }
 
     /// 优先走增强服务，失败则回落主服务

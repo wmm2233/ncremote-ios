@@ -53,6 +53,7 @@ struct WatchState: Equatable {
 final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     @Published var base = ""
     @Published var token = ""
+    @Published var session = ""
     @Published var state = WatchState()
     @Published var queue: [WatchTrack] = []
     @Published var queueKey = "liked"
@@ -70,6 +71,7 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     override init() {
         base = defaults.string(forKey: "ncr.base") ?? ""
         token = defaults.string(forKey: "ncr.token") ?? ""
+        session = defaults.string(forKey: "ncr.session") ?? ""
         super.init()
         activateSession()
         startPolling()
@@ -83,20 +85,28 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         s.activate()
     }
 
-    func applySettings(base: String, token: String) {
+    var hasLogin: Bool { !session.isEmpty || !token.isEmpty }
+
+    func applySettings(base: String, token: String, session: String = "") {
         let b = base.trimmingCharacters(in: .whitespacesAndNewlines)
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !b.isEmpty, !t.isEmpty else { return }
-        let changed = b != self.base || t != self.token
+        let s = session.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !b.isEmpty else { return }
+        let changed = b != self.base || t != self.token || s != self.session
         self.base = b
         self.token = t
+        self.session = s
         defaults.set(b, forKey: "ncr.base")
         defaults.set(t, forKey: "ncr.token")
+        defaults.set(s, forKey: "ncr.session")
+        if !hasLogin { message = "请在 iPhone 上登录" }
         if changed {
             state = WatchState()
             queue = []
-            startPolling()
-            refreshNow()
+            if hasLogin {
+                startPolling()
+                refreshNow()
+            }
         }
     }
 
@@ -108,16 +118,20 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         Task { @MainActor in
-            if let b = applicationContext["base"] as? String, let t = applicationContext["token"] as? String {
-                self.applySettings(base: b, token: t)
+            if let b = applicationContext["base"] as? String {
+                let t = applicationContext["token"] as? String ?? ""
+                let se = applicationContext["session"] as? String ?? ""
+                self.applySettings(base: b, token: t, session: se)
             }
         }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         Task { @MainActor in
-            if let b = message["base"] as? String, let t = message["token"] as? String {
-                self.applySettings(base: b, token: t)
+            if let b = message["base"] as? String {
+                let t = message["token"] as? String ?? ""
+                let se = message["session"] as? String ?? ""
+                self.applySettings(base: b, token: t, session: se)
             }
         }
     }
@@ -125,7 +139,7 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
         Task { @MainActor in
             if message["request"] as? String == "settings" {
-                replyHandler(["base": self.base, "token": self.token])
+                replyHandler(["base": self.base, "token": self.token, "session": self.session])
             }
         }
     }
@@ -137,7 +151,8 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         s.sendMessage(["request": "settings"], replyHandler: { [weak self] reply in
             let b = reply["base"] as? String ?? ""
             let t = reply["token"] as? String ?? ""
-            Task { @MainActor in self?.applySettings(base: b, token: t) }
+            let se = reply["session"] as? String ?? ""
+            Task { @MainActor in self?.applySettings(base: b, token: t, session: se) }
         }, errorHandler: { _ in })
     }
 
@@ -149,15 +164,21 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
         if s.hasSuffix("/") { s.removeLast() }
         guard var comps = URLComponents(string: s + path) else { return nil }
         var q = query
-        if !token.isEmpty { q.append(URLQueryItem(name: "t", value: token)) }
+        if session.isEmpty, !token.isEmpty { q.append(URLQueryItem(name: "t", value: token)) }
         if !q.isEmpty { comps.queryItems = q }
         return comps.url
     }
 
     private func fetch(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 8) async throws -> Any {
         guard let url = makeURL(path, query: query) else { throw NSError(domain: "watch", code: 1, userInfo: [NSLocalizedDescriptionKey: "未同步 iPhone 地址"]) }
+        guard hasLogin else {
+            throw NSError(domain: "watch", code: 401, userInfo: [NSLocalizedDescriptionKey: "请在 iPhone 上登录"])
+        }
         var req = URLRequest(url: url)
         req.timeoutInterval = timeout
+        let credential = session.isEmpty ? token : session
+        req.setValue(credential, forHTTPHeaderField: "X-Auth-Token")
+        if !session.isEmpty { req.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization") }
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -168,8 +189,12 @@ final class WatchStore: NSObject, ObservableObject, WCSessionDelegate {
 
     private func post(_ path: String, body: [String: Any] = [:], timeout: TimeInterval = 10) async {
         guard let url = makeURL(path) else { message = "未同步 iPhone 地址"; return }
+        guard hasLogin else { message = "请在 iPhone 上登录"; return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        let credential = session.isEmpty ? token : session
+        req.setValue(credential, forHTTPHeaderField: "X-Auth-Token")
+        if !session.isEmpty { req.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization") }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         req.timeoutInterval = timeout

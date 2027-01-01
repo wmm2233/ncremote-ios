@@ -17,19 +17,20 @@ final class WatchSyncManager: NSObject, ObservableObject, WCSessionDelegate {
         session.activate()
 
         settings.$base
-            .combineLatest(settings.$token)
+            .combineLatest(settings.$token, settings.$session)
             .receive(on: RunLoop.main)
-            .sink { [weak self] base, token in
-                self?.push(base: base, token: token)
+            .sink { [weak self] base, token, session in
+                self?.push(base: base, token: token, session: session)
             }
             .store(in: &cancellables)
     }
 
-    func push(base: String, token: String) {
+    func push(base: String, token: String, session: String = "") {
         let b = base.trimmingCharacters(in: .whitespacesAndNewlines)
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !b.isEmpty, !t.isEmpty else { return }
-        lastContext = ["base": b, "token": t]
+        let s = session.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !b.isEmpty else { return }
+        lastContext = ["base": b, "token": t, "session": s]
         let session = WCSession.default
         guard session.activationState == .activated else { return }
         try? session.updateApplicationContext(lastContext)

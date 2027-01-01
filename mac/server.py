@@ -23,6 +23,8 @@ import sys
 import threading
 import time
 import urllib.request
+import urllib.parse
+import auth_system
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 from urllib.parse import urlparse, parse_qs
@@ -38,7 +40,7 @@ except Exception:
     pass
 
 APP_NAME = "网易云音乐 · 手机遥控"
-APP_VERSION = "2.2"
+APP_VERSION = "2.3"
 DEBUG_PORT = 9222
 DEFAULT_DEBUG_PORTS = (9222, 9223, 9229, 9333)
 DEFAULT_PORT = 8000
@@ -78,7 +80,13 @@ DEFAULT_CONFIG = {
     "localtunnel_subdomain": "wmm2233-ncm",
     "tunnel_prefer": "auto",
     "public_url": "",
+    # GitHub OAuth 也可写在 config.json；环境变量优先级更高。
+    "github_client_id": "",
+    "github_client_secret": "",
+    "callback_url": "",
+    "github_allowed_ids": "",
 }
+AUTH_CONFIG = {}
 
 LOG = logging.getLogger("netease_remote")
 STATE_LOCK = threading.RLock()
@@ -92,6 +100,26 @@ NETEASE_EXE_CANDIDATES = [
 
 
 # ==================== 基础工具 ====================
+def load_env_file():
+    """读取同目录 .env（若存在），不覆盖已设置的环境变量。"""
+    path = os.path.join(APP_DIR, ".env")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except FileNotFoundError:
+        pass
+    except Exception as exc:
+        LOG.warning("读取 .env 失败: %s", exc)
+
+
 def setup_logging():
     LOG.setLevel(logging.INFO)
     fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S")
@@ -1935,41 +1963,92 @@ class Handler(BaseHTTPRequestHandler):
         token = (query.get("t") or [""])[0]
         if token:
             return token.strip()
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
         header = self.headers.get("X-Auth-Token")
         if header:
             return header.strip()
+        cookies = {}
         for part in (self.headers.get("Cookie") or "").split(";"):
             if "=" in part:
                 name, value = part.split("=", 1)
-                if name.strip() == "nrc":
-                    return value.strip()
-        return ""
+                cookies[name.strip()] = value.strip()
+        return cookies.get("nrc_session") or cookies.get("nrc") or ""
+
+    def _oauth_enabled(self):
+        return auth_system.is_configured(AUTH_CONFIG)
+
+    def _auth_identity(self, token=None):
+        """返回登录用户；OAuth 未配置时兼容旧的 access_token。"""
+        candidate = token if token is not None else self._request_token()
+        if not candidate:
+            return None
+        if self._oauth_enabled():
+            return auth_system.session_user(APP_DIR, candidate)
+        if hmac.compare_digest(candidate, ACCESS_TOKEN):
+            return {"id": 0, "github_id": 0, "github_login": "local", "email": "", "long_lived": True}
+        return None
 
     def _authorized(self, token=None):
-        candidate = token if token is not None else self._request_token()
-        return bool(candidate) and hmac.compare_digest(candidate, ACCESS_TOKEN)
+        return bool(self._auth_identity(token))
 
-    def _cookie_header(self):
-        return f"nrc={ACCESS_TOKEN}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000"
+    def _auth_url(self):
+        return "/auth/github?redirect_uri=/"
+
+    def _cookie_header(self, token=None, max_age=30 * 24 * 3600, secure=False):
+        # 新客户端使用 nrc_session；同时保留 nrc 兼容旧版 Web 页面。
+        value = token or ACCESS_TOKEN
+        secure_attr = "; Secure" if secure else ""
+        return f"nrc_session={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure_attr}"
+
+    def _is_https_request(self):
+        return (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+
+    def _wants_json(self):
+        accept = (self.headers.get("Accept") or "").lower()
+        return "application/json" in accept or "format=json" in self.path
 
     # ---------- 路由 ----------
     def do_GET(self):
         parsed = urlparse(self.path)
         route = parsed.path
         if route == "/api/health":
-            self._send_json({"ok": True, "version": APP_VERSION})
+            self._send_json({"ok": True, "version": APP_VERSION, "auth": "github" if self._oauth_enabled() else "token"})
+            return
+        if route == "/auth/github":
+            self._handle_auth_github(parsed)
+            return
+        if route == "/auth/github/callback":
+            self._handle_oauth_callback(parsed)
+            return
+        if route == "/auth/logout":
+            self._handle_logout()
+            return
+        if route == "/auth/me":
+            user = self._auth_identity()
+            if not user:
+                self._send_json({"ok": False, "need_auth": True, "auth_url": self._auth_url()}, 401)
+            else:
+                self._send_json({"ok": True, "user": user})
             return
         if route == "/login":
-            self._send_login()
+            if self._oauth_enabled():
+                self._send_redirect("/auth/github?redirect_uri=/")
+            else:
+                self._send_login()
             return
         if route == "/":
             query = parse_qs(parsed.query)
             url_token = (query.get("t") or [""])[0].strip()
             if url_token and self._authorized(url_token):
-                self._send_bytes(302, b"", "text/plain", extra={"Location": "/", "Set-Cookie": self._cookie_header()})
+                self._send_bytes(302, b"", "text/plain", extra={"Location": "/", "Set-Cookie": self._cookie_header(url_token, secure=self._is_https_request())})
                 return
             if not self._authorized():
-                self._send_login()
+                if self._oauth_enabled():
+                    self._send_redirect("/auth/github?redirect_uri=/")
+                else:
+                    self._send_login()
                 return
             self._serve_index()
             return
@@ -1981,7 +2060,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route.startswith("/api/"):
             if not self._authorized():
-                self._send_json({"ok": False, "need_auth": True}, 401)
+                self._send_json({"ok": False, "need_auth": True, "auth_url": self._auth_url()}, 401)
                 return
             self._handle_api_get(route, parsed)
             return
@@ -2001,7 +2080,14 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             body = {}
 
+        if route in ("/auth/logout", "/api/auth/logout"):
+            self._handle_logout()
+            return
+
         if route == "/api/login":
+            if self._oauth_enabled():
+                self._send_json({"ok": False, "need_auth": True, "error": "请使用 GitHub 登录", "auth_url": self._auth_url()}, 401)
+                return
             if not self._allow_login():
                 self._send_json({"ok": False, "error": "尝试次数过多，请稍后再试"}, 429)
                 return
@@ -2016,7 +2102,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if not self._authorized():
-            self._send_json({"ok": False, "need_auth": True}, 401)
+            self._send_json({"ok": False, "need_auth": True, "auth_url": self._auth_url()}, 401)
             return
 
         if route == "/api/build/upload":
@@ -2131,7 +2217,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_bytes(204, b"", "text/plain", extra={
             "Allow": "GET, POST, OPTIONS",
             "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, X-Auth-Token",
+            "Access-Control-Allow-Headers": "Content-Type, X-Auth-Token, Authorization",
         })
 
     # ---------- API ----------
@@ -2198,6 +2284,83 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 502)
         else:
             self._send_json({"ok": False, "error": "not found"}, 404)
+
+    # ---------- GitHub OAuth ----------
+    def _send_redirect(self, location, status=302, extra=None):
+        headers = {"Location": location}
+        if extra:
+            headers.update(extra)
+        self._send_bytes(status, b"", "text/plain", extra=headers)
+
+    def _handle_auth_github(self, parsed):
+        if not self._oauth_enabled():
+            self._send_json({"ok": False, "error": "服务端未配置 GitHub OAuth"}, 503)
+            return
+        query = parse_qs(parsed.query)
+        redirect_uri = (query.get("redirect_uri") or [""])[0].strip()
+        redirect_uri = auth_system.safe_redirect(redirect_uri)
+        try:
+            url = auth_system.authorize_url(AUTH_CONFIG, APP_DIR, redirect_uri)
+        except auth_system.AuthError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, 503)
+            return
+        if self._wants_json():
+            self._send_json({"ok": True, "auth_url": url, "callback_url": auth_system.callback_url(AUTH_CONFIG)})
+        else:
+            self._send_redirect(url)
+
+    def _handle_oauth_callback(self, parsed):
+        if not self._oauth_enabled():
+            self._send_json({"ok": False, "error": "服务端未配置 GitHub OAuth"}, 503)
+            return
+        query = parse_qs(parsed.query)
+        code = (query.get("code") or [""])[0].strip()
+        state = (query.get("state") or [""])[0].strip()
+        error = (query.get("error") or [""])[0].strip()
+        if error:
+            self._send_json({"ok": False, "error": "GitHub 授权取消或失败: " + error}, 400)
+            return
+        if not code or not state:
+            self._send_json({"ok": False, "error": "缺少 code 或 state"}, 400)
+            return
+        try:
+            result = auth_system.complete_login(AUTH_CONFIG, APP_DIR, state, code)
+        except auth_system.AuthError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+        except Exception as exc:
+            LOG.exception("GitHub OAuth 回调异常")
+            self._send_json({"ok": False, "error": "GitHub 登录失败: %s" % exc}, 502)
+            return
+        redirect_uri = auth_system.safe_redirect(result.get("redirect_uri", ""))
+        token = result["token"]
+        user = result["user"]
+        if redirect_uri:
+            location = auth_system.append_token(redirect_uri, token, state)
+            self._send_redirect(location)
+            return
+        if self._wants_json():
+            self._send_json({
+                "ok": True,
+                "token": token,
+                "expires_at": result["expires_at"],
+                "long_lived": result.get("long_lived", False),
+                "user": user,
+            })
+            return
+        # Web 浏览器：只设置 HttpOnly Cookie，再把地址里的 token 清掉。
+        secure = self._is_https_request()
+        self._send_redirect("/", extra={"Set-Cookie": self._cookie_header(token, 30 * 24 * 3600, secure=secure)})
+
+    def _handle_logout(self):
+        raw = self._request_token()
+        if self._oauth_enabled():
+            auth_system.delete_session(APP_DIR, raw)
+        cookie = "nrc_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+        if self.command == "POST" or self._wants_json():
+            self._send_json({"ok": True}, extra={"Set-Cookie": cookie})
+        else:
+            self._send_redirect("/", extra={"Set-Cookie": cookie})
 
     # ---------- 页面 ----------
     def _serve_index(self):
@@ -2355,12 +2518,18 @@ def main():
     parser.add_argument("--port", type=int, default=0, help="监听端口")
     args = parser.parse_args()
 
+    load_env_file()
     setup_logging()
     LOG.info("%s v%s 启动，目录 %s", APP_NAME, APP_VERSION, APP_DIR)
     if not CDP_DISCOVERY:
         LOG.warning("端口自动发现不可用（%s），回退固定 9222；请确认 tools\\netease_cdp.py 已拷贝",
                     globals().get("LOG_CDP_IMPORT", "import error"))
     config = load_config()
+    globals()["AUTH_CONFIG"] = config
+    try:
+        auth_system.init_db(APP_DIR)
+    except Exception as exc:
+        LOG.error("初始化 auth.db 失败: %s", exc)
     port = args.port or int(config.get("port") or DEFAULT_PORT)
     ACCESS_TOKEN = load_token()
     prefer = str(config.get("tunnel_prefer") or "").strip().lower()
