@@ -204,6 +204,7 @@ public class MainActivity extends Activity {
         modeDesired = null; modeBusy = false;
         startPolling();
         render();
+        loadDevicesAsync();
         toast("GitHub 登录成功");
     }
 
@@ -227,6 +228,36 @@ public class MainActivity extends Activity {
             new Thread(() -> { try { new Api(oldBase, "", oldSession).post("/auth/logout", new JSONObject()); } catch (Exception ignored) {} }).start();
         }
         toast("已退出 GitHub 登录");
+    }
+
+    void loadDevicesAsync() {
+        Api a = api;
+        if (a == null || TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) return;
+        pool.execute(() -> { try { a.devices(); } catch (Exception ignored) {} });
+    }
+
+    void showDevicePicker() {
+        Api a = api;
+        if (a == null || TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) { showSettings(); return; }
+        pool.execute(() -> {
+            try {
+                JSONArray arr = a.devices(); int n = arr == null ? 0 : arr.length();
+                String[] labels = new String[n];
+                for (int i = 0; i < n; i++) {
+                    JSONObject x = arr.optJSONObject(i); if (x == null) continue;
+                    labels[i] = x.optString("name", "设备") + "\n" + x.optString("base_url", "");
+                }
+                ui.post(() -> new AlertDialog.Builder(MainActivity.this).setTitle("选择设备")
+                        .setItems(labels, (dialog, which) -> {
+                            JSONObject x = arr.optJSONObject(which); if (x == null) return;
+                            String b = x.optString("base_url", ""); String t = x.optString("token", "");
+                            String mode = x.optString("auth_mode", "session");
+                            prefs.edit().putString(KEY_BASE, b).putString(KEY_TOKEN, "token".equals(mode) ? t : "").apply();
+                            rebuildApi(); lastRev = -1; state = new State(); stateAt = System.currentTimeMillis(); modeDesired = null; modeBusy = false;
+                            render(); toast("已切换到 " + x.optString("name", "设备"));
+                        }).setNegativeButton("取消", null).show());
+            } catch (Exception e) { ui.post(() -> toast("设备列表失败: " + e.getMessage())); }
+        });
     }
 
     void rebuildApi() {
@@ -890,6 +921,11 @@ public class MainActivity extends Activity {
         }
         String post(String path, JSONObject body) throws IOException { return request(path, "POST", body, 15000, null); }
         void send(String path, JSONObject body) throws IOException { post(path, body == null ? new JSONObject() : body); }
+        JSONArray devices() throws Exception {
+            JSONObject o = new JSONObject(request("/api/devices", "GET", null, 10000, null));
+            if (!o.optBoolean("ok", false)) throw new IOException(o.optString("error", "设备列表失败"));
+            return o.optJSONArray("devices");
+        }
         State state(int rev) throws Exception {
             String raw = request("/api/state?rev=" + rev, "GET", null, 8000, null);
             return parseState(new JSONObject(raw));
@@ -1461,6 +1497,7 @@ public class MainActivity extends Activity {
         clearWall.setLayoutParams(clp);
         wallRow.addView(clearWall);
         box.addView(wallRow);
+        final AlertDialog[] d0 = new AlertDialog[1];
         TextView authStatus = tv(loggedIn ? "GitHub 已登录（所有端共用会话）" : "未登录 GitHub：可点下方使用 GitHub 登录，首次自动注册", 12,
                 loggedIn ? 0xFF66DD99 : 0xFFAAAAAA, false);
         authStatus.setPadding(0, dp(6), 0, dp(6)); box.addView(authStatus);
@@ -1502,6 +1539,7 @@ public class MainActivity extends Activity {
             if (t.isEmpty() && TextUtils.isEmpty(prefs.getString(KEY_SESSION, ""))) toast("请使用 GitHub 登录或填写旧访问口令");
         }));
         d.show();
+        d0[0] = d;
         dialogRef[0] = d;
         if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(rounded(0xEE1B1828, 0x44FFFFFF, 22));
         loginBtn.setOnClickListener(v -> {

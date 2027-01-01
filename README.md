@@ -163,3 +163,10 @@ gradle assembleDebug
 ```
 
 APK 输出在 `android/app/build/outputs/apk/debug/app-debug.apk`；GitHub Actions 的 `Build Android APK` 也会上传 debug APK。
+
+## GitHub 账号与设备列表
+
+- 登录 GitHub 后，账号会保存可连接的电脑设备。
+- 登录服务器会自动登记为“当前 Mac”，配置中的固定 Windows 地址为第一项。
+- iOS 在“设置 → 我的设备”切换；Android 在“设置 → 选择设备”切换；Apple Watch 跟随 iPhone 的连接与登录态。
+- 切换到使用旧访问口令的设备时，客户端同时携带 legacy token 和 GitHub session。

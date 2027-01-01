@@ -11,11 +11,13 @@ final class AppSettings: ObservableObject {
     @Published var token: String { didSet { UserDefaults.standard.set(token, forKey: Keys.token) } }
     /// GitHub OAuth 签发的本站 session token；非空时优先于旧访问口令。
     @Published var session: String { didSet { UserDefaults.standard.set(session, forKey: Keys.session) } }
+    @Published var selectedDeviceId: Int { didSet { UserDefaults.standard.set(selectedDeviceId, forKey: Keys.selectedDeviceId) } }
 
     private enum Keys {
         static let base = "ncr.base"
         static let token = "ncr.token"
         static let session = "ncr.session"
+        static let selectedDeviceId = "ncr.selectedDeviceId"
     }
 
     var hasLogin: Bool { !session.isEmpty || !token.isEmpty }
@@ -24,6 +26,7 @@ final class AppSettings: ObservableObject {
         base = UserDefaults.standard.string(forKey: Keys.base) ?? ""
         token = UserDefaults.standard.string(forKey: Keys.token) ?? ""
         session = UserDefaults.standard.string(forKey: Keys.session) ?? ""
+        selectedDeviceId = UserDefaults.standard.integer(forKey: Keys.selectedDeviceId)
     }
 
     /// 支持直接粘贴带 ?t= 的完整网页地址
@@ -47,6 +50,7 @@ final class PlayerService: ObservableObject {
     @Published var state = PlayerState()
     @Published var lyrics: [LyricLine] = []
     @Published var status = "未连接"
+    @Published var devices: [RemoteDevice] = []
     @Published var running = false
     @Published var searchResults: [SearchItem] = []
     @Published var searching = false
@@ -124,6 +128,29 @@ final class PlayerService: ObservableObject {
     // MARK: - 生命周期
 
     /// 退出 GitHub 会话，并通知服务端删除 session。
+    /// 登录后从账号拉取设备列表（第一项通常是 Windows 固定地址）。
+    func loadDevices() async {
+        do {
+            let list = try await client.fetchDevices()
+            devices = list
+            if settings.selectedDeviceId == 0, let first = list.first {
+                // 不自动跳转，默认仍连登录服务器；用户可在设置中选择第一项 Windows。
+                _ = first
+            }
+        } catch {
+            devices = []
+        }
+    }
+
+    /// 切换账号下某台电脑。session 始终保留，Windows 使用设备自带 legacy token。
+    func selectDevice(_ device: RemoteDevice) {
+        settings.base = device.base_url
+        settings.token = device.token ?? ""
+        settings.selectedDeviceId = device.id
+        stop()
+        start()
+    }
+
     func logout() {
         let oldClient = client
         settings.session = ""

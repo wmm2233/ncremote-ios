@@ -4,5 +4,19 @@
   "public": false,
   "auto_restart_debug": false,
   "tunnel_prefer": "none",
-  "public_url": ""
+  "public_url": "",
+  "devices": [
+    {
+      "name": "Windows 电脑",
+      "base_url": "https://wmm.tail3a9e2d.ts.net",
+      "token": "GjDZ_jJpvP-S",
+      "auth_mode": "token"
+    },
+    {
+      "name": "Mac 电脑",
+      "base_url": "https://wmm2233-mac-2026.loca.lt",
+      "token": "",
+      "auth_mode": "session"
+    }
+  ]
 }

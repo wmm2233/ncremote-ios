@@ -74,7 +74,23 @@ def init_db(app_dir):
                 token TEXT
             )"""
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS devices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                base_url TEXT NOT NULL,
+                token TEXT NOT NULL DEFAULT '',
+                auth_mode TEXT NOT NULL DEFAULT 'session',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                last_seen_at INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(user_id, base_url),
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            )"""
+        )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_devices_user ON devices(user_id)")
         conn.commit()
 
 
@@ -311,6 +327,41 @@ def delete_session(app_dir, raw):
         return
     with _connect(app_dir) as conn:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash_token(raw),))
+        conn.commit()
+
+
+def upsert_device(app_dir, user_id, name, base_url, token="", auth_mode="session"):
+    """把设备写入账号；同一账号同一 base_url 只保留一条。"""
+    base = (base_url or "").strip().rstrip("/")
+    if not base:
+        raise AuthError("设备地址不能为空")
+    name = (name or "").strip() or "我的设备"
+    auth_mode = auth_mode if auth_mode in ("session", "token") else "session"
+    now = int(time.time())
+    with _connect(app_dir) as conn:
+        row = conn.execute("SELECT id FROM devices WHERE user_id=? AND base_url=?", (user_id, base)).fetchone()
+        if row:
+            conn.execute("UPDATE devices SET name=?, token=?, auth_mode=?, updated_at=?, last_seen_at=? WHERE id=?",
+                         (name, token or "", auth_mode, now, now, row["id"]))
+            did = row["id"]
+        else:
+            cur = conn.execute(
+                "INSERT INTO devices(user_id,name,base_url,token,auth_mode,created_at,updated_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)",
+                (user_id, name, base, token or "", auth_mode, now, now, now))
+            did = cur.lastrowid
+        conn.commit()
+    return did
+
+
+def list_devices(app_dir, user_id):
+    with _connect(app_dir) as conn:
+        rows = conn.execute("SELECT id,name,base_url,token,auth_mode,last_seen_at FROM devices WHERE user_id=? ORDER BY id", (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_device(app_dir, user_id, device_id):
+    with _connect(app_dir) as conn:
+        conn.execute("DELETE FROM devices WHERE id=? AND user_id=?", (device_id, user_id))
         conn.commit()
 
 

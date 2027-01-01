@@ -731,8 +731,11 @@ struct SettingsView: View {
                                         settings.base = b
                                         settings.session = token
                                         settings.token = ""
-                                        service.start()
-                                        service.refreshMode()
+                                        Task {
+                                            await service.loadDevices()
+                                            service.start()
+                                            service.refreshMode()
+                                        }
                                         dismiss()
                                     case .failure(let err):
                                         authError = err.localizedDescription
@@ -778,6 +781,34 @@ struct SettingsView: View {
                     }
                 }
 
+                if !settings.session.isEmpty {
+                    Section("我的设备") {
+                        if service.devices.isEmpty {
+                            Button("刷新设备列表") {
+                                Task { await service.loadDevices() }
+                            }
+                        } else {
+                            ForEach(service.devices) { device in
+                                Button {
+                                    service.selectDevice(device)
+                                    dismiss()
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(device.name).foregroundStyle(.primary)
+                                            Text(device.base_url).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                        Spacer()
+                                        if settings.base == device.base_url {
+                                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Section("自定义壁纸") {
                     WallpaperPreview(theme: theme)
                     WallpaperPicker(theme: theme)
@@ -802,6 +833,9 @@ struct SettingsView: View {
             .onAppear {
                 baseField = settings.base
                 tokenField = settings.token
+                if !settings.session.isEmpty {
+                    Task { await service.loadDevices() }
+                }
             }
         }
     }

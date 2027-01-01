@@ -133,6 +133,20 @@ enum PlayMode: String, CaseIterable, Decodable {
     }
 }
 
+struct RemoteDevice: Decodable, Identifiable, Equatable {
+    let id: Int
+    let name: String
+    let base_url: String
+    let token: String?
+    let auth_mode: String?
+}
+
+struct DeviceListResponse: Decodable {
+    let ok: Bool
+    let devices: [RemoteDevice]?
+    let error: String?
+}
+
 struct ModeState: Decodable {
     let ok: Bool
     let mode: String?
@@ -168,8 +182,10 @@ final class RemoteClient {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = timeout
-        let credential = session.isEmpty ? token : session
-        req.setValue(credential, forHTTPHeaderField: "X-Auth-Token")
+        // 同时携带旧口令与 GitHub session：切到使用 legacy token 的 Windows 设备时仍可鉴权。
+        if !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Auth-Token")
+        }
         if !session.isEmpty {
             req.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization")
         }
@@ -186,6 +202,13 @@ final class RemoteClient {
             throw RemoteError.badResponse((resp as? HTTPURLResponse)?.statusCode ?? -1)
         }
         return data
+    }
+
+    func fetchDevices() async throws -> [RemoteDevice] {
+        guard let req = request(path: "/api/devices", timeout: 10) else { throw RemoteError.badURL }
+        let data = try await data(for: req)
+        let resp = try JSONDecoder().decode(DeviceListResponse.self, from: data)
+        return resp.devices ?? []
     }
 
     func fetchState(rev: Int = -1) async throws -> PlayerState {

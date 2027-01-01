@@ -2087,6 +2087,21 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_logout()
             return
 
+        if route == "/api/devices":
+            user = self._auth_identity()
+            if not user:
+                self._send_json({"ok": False, "need_auth": True}, 401)
+                return
+            try:
+                name = str(body.get("name") or "我的设备")
+                base_url = str(body.get("base_url") or "").strip()
+                if base_url:
+                    auth_system.upsert_device(APP_DIR, user["id"], name, base_url, str(body.get("token") or ""), str(body.get("auth_mode") or "session"))
+                self._send_json({"ok": True, "devices": auth_system.list_devices(APP_DIR, user["id"])})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
         if route == "/api/login":
             if self._oauth_enabled():
                 self._send_json({"ok": False, "need_auth": True, "error": "请使用 GitHub 登录", "auth_url": self._auth_url()}, 401)
@@ -2224,7 +2239,37 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     # ---------- API ----------
+    def _ensure_account_devices(self, user):
+        """把配置里的固定设备写入当前账号，保证 Windows 固定地址始终是第一项。"""
+        try:
+            import auth_system
+            for item in (AUTH_CONFIG.get("devices") or []):
+                if not isinstance(item, dict):
+                    continue
+                auth_system.upsert_device(
+                    APP_DIR, user["id"],
+                    str(item.get("name") or "我的设备"),
+                    str(item.get("base_url") or ""),
+                    str(item.get("token") or ""),
+                    str(item.get("auth_mode") or "session"),
+                )
+            # 当前登录的这台 Mac 自动作为 session 设备出现。
+            host = (self.headers.get("Host") or "").strip()
+            if host and not host.startswith("127.0.0.1") and not host.startswith("localhost"):
+                proto = "https" if self._is_https_request() else "http"
+                auth_system.upsert_device(APP_DIR, user["id"], "当前 Mac", proto + "://" + host, "", "session")
+        except Exception as exc:
+            LOG.warning("ensure devices failed: %s", exc)
+
     def _handle_api_get(self, route, parsed):
+        if route == "/api/devices":
+            user = self._auth_identity()
+            if not user:
+                self._send_json({"ok": False, "need_auth": True}, 401)
+                return
+            self._ensure_account_devices(user)
+            self._send_json({"ok": True, "devices": auth_system.list_devices(APP_DIR, user["id"])})
+            return
         if route == "/api/state":
             query = parse_qs(parsed.query)
             try:
