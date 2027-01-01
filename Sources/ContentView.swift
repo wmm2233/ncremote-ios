@@ -725,9 +725,13 @@ struct SettingsView: View {
                             }
                         }
                         if githubAuth.busy && !githubAuth.userCode.isEmpty {
-                            Text("GitHub 验证码：\(githubAuth.userCode)")
+                            Text("GitHub 验证码：\(githubAuth.userCode)（已复制）")
                                 .font(.footnote.monospaced())
                                 .foregroundStyle(.primary)
+                            Text("在 Safari 输入验证码并授权后，回到潇潇乐即可自动登录")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Button("取消登录", role: .cancel) { githubAuth.cancel() }
                         }
                         if !authError.isEmpty || !githubAuth.error.isEmpty {
                             Text(authError.isEmpty ? githubAuth.error : authError)

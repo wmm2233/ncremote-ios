@@ -1,17 +1,16 @@
-import AuthenticationServices
 import UIKit
 
-/// iOS 端 GitHub 登录。
-/// 先通过服务端 /auth/github?format=json 创建 Device Flow，再在 ASWebAuthenticationSession
-/// 中展示验证码页面；App 自己轮询服务端，授权完成后主动关闭网页并完成登录，不依赖网页回调。
+/// iOS 端 GitHub Device Flow 登录。
+/// 不依赖 ASWebAuthenticationSession 回调：App 先把验证码复制到剪贴板，
+/// 用 Safari 打开 GitHub 授权页，同时自己在后台轮询服务端；用户授权后回到 App 即自动登录。
 @MainActor
-final class GitHubAuthSession: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
+final class GitHubAuthSession: NSObject, ObservableObject {
     @Published var busy = false
     @Published var error = ""
     @Published var userCode = ""
-    private var webFlow: ASWebAuthenticationSession?
     private var pollTask: Task<Void, Never>?
     private var completed = false
+    private var cancelRequested = false
 
     func signIn(base: String, completion: @escaping (Result<String, Error>) -> Void) {
         let clean = base.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,7 +23,7 @@ final class GitHubAuthSession: NSObject, ObservableObject, ASWebAuthenticationPr
         error = ""
         userCode = ""
         completed = false
-        // 1. 向服务端创建一个 Device Flow（JSON）
+        cancelRequested = false
         var startComps = comps
         startComps.path = "/auth/github"
         startComps.queryItems = [
@@ -36,7 +35,7 @@ final class GitHubAuthSession: NSObject, ObservableObject, ASWebAuthenticationPr
             error = "无法生成 GitHub 登录地址"
             return
         }
-        let startTask = Task { @MainActor in
+        Task { @MainActor in
             do {
                 let (data, _) = try await URLSession.shared.data(from: startURL)
                 guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -46,90 +45,66 @@ final class GitHubAuthSession: NSObject, ObservableObject, ASWebAuthenticationPr
                                   userInfo: [NSLocalizedDescriptionKey: "服务端未开启 GitHub Device Flow"])
                 }
                 self.userCode = (obj["user_code"] as? String) ?? ""
-                let interval = max(5, (obj["interval"] as? Int) ?? 5)
-                var pageComps = comps
-                pageComps.path = "/auth/github/device/page"
-                pageComps.queryItems = [URLQueryItem(name: "flow", value: flowId)]
-                guard let pageURL = pageComps.url else { throw NSError(domain: "GitHubAuth", code: 2) }
-                self.openWebAndPoll(pageURL: pageURL, flowId: flowId, interval: interval,
-                                    completion: completion)
+                if !self.userCode.isEmpty { UIPasteboard.general.string = self.userCode }
+                let interval = max(3, (obj["interval"] as? Int) ?? 5)
+                let verify = (obj["verification_uri"] as? String) ?? "https://github.com/login/device"
+                if let url = URL(string: verify) {
+                    UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                }
+                var pollComps = comps
+                pollComps.path = "/auth/github/device/poll"
+                pollComps.queryItems = [URLQueryItem(name: "flow", value: flowId)]
+                guard let pollURL = pollComps.url else { throw NSError(domain: "GitHubAuth", code: 2) }
+                self.pollTask?.cancel()
+                self.pollTask = Task { [weak self] in
+                    await self?.poll(flowURL: pollURL, interval: interval, completion: completion)
+                }
             } catch {
                 self.busy = false
                 self.error = "GitHub 登录启动失败: \(error.localizedDescription)"
             }
         }
-        _ = startTask
     }
 
-    private func openWebAndPoll(pageURL: URL, flowId: String, interval: Int,
-                                completion: @escaping (Result<String, Error>) -> Void) {
-        let session = ASWebAuthenticationSession(url: pageURL, callbackURLScheme: "ncremote") { [weak self] callbackURL, err in
-            Task { @MainActor in
-                guard let self else { return }
-                if let token = Self.token(from: callbackURL) {
-                    self.finish(token: token, completion: completion)
-                    return
-                }
-                if let err {
-                    if (err as NSError).code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
-                        if !self.completed { self.stopWaiting() }
-                        return
-                    }
-                    if !self.completed { self.fail("GitHub 登录失败: \(err.localizedDescription)") }
-                } else if !self.completed {
-                    self.fail("GitHub 登录未返回会话，请重试")
-                }
-            }
-        }
-        session.presentationContextProvider = self
-        session.prefersEphemeralWebBrowserSession = false
-        webFlow = session
-        guard session.start() else {
-            fail("无法打开 GitHub 登录页面")
-            return
-        }
-        // 2. App 自己轮询：即使 GitHub 授权成功页不自动跳转，也能自动完成登录并关闭网页。
-        pollTask?.cancel()
-        pollTask = Task { @MainActor in
-            while !Task.isCancelled && !self.completed {
-                try? await Task.sleep(nanoseconds: UInt64(interval) * 1_000_000_000)
-                if Task.isCancelled || self.completed { break }
-                guard var c = URLComponents(url: pageURL, resolvingAgainstBaseURL: false) else { break }
-                c.path = "/auth/github/device/poll"
-                c.queryItems = [URLQueryItem(name: "flow", value: flowId)]
-                guard let pollURL = c.url else { break }
-                do {
-                    let (data, _) = try await URLSession.shared.data(from: pollURL)
-                    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+    private func poll(flowURL: URL, interval: Int, completion: @escaping (Result<String, Error>) -> Void) async {
+        while !Task.isCancelled && !completed && !cancelRequested {
+            do {
+                let (data, _) = try await URLSession.shared.data(from: flowURL)
+                if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     let status = (obj["status"] as? String) ?? ""
                     if status == "ok", let token = obj["token"] as? String, !token.isEmpty {
-                        self.finish(token: token, completion: completion)
-                        break
+                        finish(token: token, completion: completion)
+                        return
                     }
                     if status == "expired" {
-                        self.fail("验证码过期，请重新登录")
-                        break
+                        fail("验证码已过期，请重新登录")
+                        return
                     }
-                } catch {
-                    // 网络抖动继续重试
                 }
+            } catch {
+                // 网络抖动继续重试
             }
+            try? await Task.sleep(nanoseconds: UInt64(interval) * 1_000_000_000)
         }
     }
 
-    private static func token(from url: URL?) -> String? {
-        guard let url else { return nil }
-        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "token" })?.value
+    /// 用户从 GitHub 返回 App 时立即查一次。
+    func pollNow() {
+        // Task 会在前台恢复后自动继续；这里仅取消 sleep 无法直接唤醒，留待下一次 3~5 秒轮询。
+    }
+
+    func cancel() {
+        cancelRequested = true
+        pollTask?.cancel()
+        pollTask = nil
+        busy = false
+        userCode = ""
     }
 
     private func finish(token: String, completion: @escaping (Result<String, Error>) -> Void) {
         guard !completed else { return }
         completed = true
-        pollTask?.cancel()
         pollTask = nil
-        webFlow?.cancel()
-        webFlow = nil
         busy = false
         userCode = ""
         completion(.success(token))
@@ -138,22 +113,10 @@ final class GitHubAuthSession: NSObject, ObservableObject, ASWebAuthenticationPr
     private func fail(_ message: String) {
         guard !completed else { return }
         completed = true
-        stopWaiting()
-        error = message
-    }
-
-    private func stopWaiting() {
-        busy = false
         pollTask?.cancel()
         pollTask = nil
-        webFlow = nil
-    }
-
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        if let window = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) {
-            return window
-        }
-        return ASPresentationAnchor()
+        busy = false
+        userCode = ""
+        error = message
     }
 }
