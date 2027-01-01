@@ -2016,6 +2016,15 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/health":
             self._send_json({"ok": True, "version": APP_VERSION, "auth": "github" if self._oauth_enabled() else "token"})
             return
+        if route == "/auth/github/device/page":
+            flow_id = (parse_qs(parsed.query).get("flow") or [""])[0].strip()
+            try:
+                info = auth_system.load_device_flow(APP_DIR, flow_id)
+            except auth_system.AuthError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+            self._send_device_page(info)
+            return
         if route == "/auth/github/device/poll":
             self._handle_device_poll(parsed)
             return
@@ -2378,11 +2387,13 @@ class Handler(BaseHTTPRequestHandler):
         page = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>潇潇乐 · GitHub 登录</title>
 <style>body{background:#0d0b16;color:#fff;font-family:-apple-system,sans-serif;padding:32px;line-height:1.6}h1{font-size:26px}code{font-size:34px;letter-spacing:4px;background:#221f35;padding:12px 18px;border-radius:12px;display:inline-block}a.btn{display:inline-block;margin-top:16px;padding:12px 18px;background:#e63963;color:#fff;text-decoration:none;border-radius:12px}p{color:#bbb}</style></head>
 <body><h1>潇潇乐 · GitHub 登录</h1><p>请在 GitHub 输入下面的验证码：</p><p><code>__CODE__</code></p>
-<a class="btn" href="__URI__" target="_blank" rel="noopener">打开 GitHub 授权</a>
-<p>授权完成后本页面会自动返回潇潇乐。</p><p id="msg"></p>
+<a class="btn" href="__URI__">打开 GitHub 授权</a>
+<p>授权完成后请点浏览器左上角返回本页，本页会自动登录并返回潇潇乐。</p><p id="msg"></p><button class="btn" onclick="tick()">我已授权，继续</button>
 <script>
 const flow='__FLOW__';
-setInterval(async()=>{try{const r=await fetch('/auth/github/device/poll?flow='+encodeURIComponent(flow));const j=await r.json();if(j.status==='ok'&&j.redirect){location.href=j.redirect;}else if(j.status==='expired'){document.getElementById('msg').textContent='验证码过期，请回到潇潇乐重新登录';}}catch(e){}},__INTERVAL__*1000);
+let busy=false;
+async function tick(){if(busy)return;busy=true;try{const r=await fetch('/auth/github/device/poll?flow='+encodeURIComponent(flow),{cache:'no-store'});const j=await r.json();if(j.status==='ok'&&j.redirect){location.href=j.redirect;return;}else if(j.status==='expired'){document.getElementById('msg').textContent='验证码过期，请回到潇潇乐重新登录';}else{document.getElementById('msg').textContent='等待 GitHub 授权…';}}catch(e){document.getElementById('msg').textContent='网络中断，正在重试…';}finally{busy=false;}}
+tick();setInterval(tick,__INTERVAL__*1000);window.addEventListener('focus',tick);document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();});
 </script></body></html>"""
         page = page.replace("__CODE__", code).replace("__URI__", uri).replace("__FLOW__", flow_id).replace("__INTERVAL__", str(interval))
         self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8")

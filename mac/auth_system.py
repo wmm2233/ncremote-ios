@@ -418,6 +418,24 @@ def start_device_flow(config, app_dir, redirect_uri=""):
             "interval": interval, "expires_in": int(data.get("expires_in") or 900)}
 
 
+def load_device_flow(app_dir, flow_id):
+    """读取设备登录流程的展示信息（验证码、GitHub 验证地址、轮询间隔）。"""
+    if not flow_id:
+        raise AuthError("缺少 flow")
+    with _connect(app_dir) as conn:
+        row = conn.execute("SELECT * FROM device_flows WHERE flow_id = ?", (flow_id,)).fetchone()
+    if not row:
+        raise AuthError("设备登录流程不存在或已过期")
+    return {
+        "flow_id": row["flow_id"],
+        "user_code": row["user_code"],
+        "verification_uri": row["verification_uri"] or "https://github.com/login/device",
+        "interval": max(5, int(row["interval"] or 5)),
+        "redirect_uri": row["redirect_uri"] or "",
+        "expires_at": row["expires_at"],
+    }
+
+
 def poll_device_flow(config, app_dir, flow_id):
     """轮询 GitHub Device Flow；授权后自动注册并返回 redirect/token。"""
     if not flow_id:

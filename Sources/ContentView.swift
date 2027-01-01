@@ -724,6 +724,11 @@ struct SettingsView: View {
                                 Text(githubAuth.busy ? "等待 GitHub 授权…" : "使用 GitHub 登录")
                             }
                         }
+                        if githubAuth.busy && !githubAuth.userCode.isEmpty {
+                            Text("GitHub 验证码：\(githubAuth.userCode)")
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(.primary)
+                        }
                         if !authError.isEmpty || !githubAuth.error.isEmpty {
                             Text(authError.isEmpty ? githubAuth.error : authError)
                                 .font(.footnote)
