@@ -86,7 +86,7 @@ DEFAULT_CONFIG = {
     "callback_url": "",
     "github_allowed_ids": "",
     # 自动检测公网地址并上报到账号中心（Windows/其他电脑无需手动填地址）
-    "auto_tunnel": False,
+    "auto_tunnel": True,
     "account_base": "",
     "account_token": "",
     "device_name": "",
@@ -2734,11 +2734,13 @@ def main():
     fixed_public = str(config.get("public_url") or "").strip()
     public = bool(args.public or config.get("public"))
     auto_tunnel = bool(config.get("auto_tunnel"))
-    if prefer == "none" or fixed_public:
+    if fixed_public:
         public = False
     elif auto_tunnel:
         # 没有固定公网地址、也没有第三方隧道账号时，自动启动免费临时隧道
         public = True
+    elif prefer == "none":
+        public = False
 
     write_text(PID_FILE, str(os.getpid()))
 
