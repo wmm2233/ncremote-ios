@@ -83,11 +83,15 @@ DEFAULT_CONFIG = {
     # GitHub OAuth 也可写在 config.json；环境变量优先级更高。
     "github_client_id": "",
     "github_client_secret": "",
+    # 手机/手表带的是账号中心的 GitHub 登录态，本机库里没有这条 session；
+    # 开启后拿它去账号中心 /auth/me 核验一次（带缓存），否则手机连过来一直 401。
+    "trust_account_center": True,
     "callback_url": "",
     "github_allowed_ids": "",
     # 自动检测公网地址并上报到账号中心（Windows/其他电脑无需手动填地址）
     "auto_tunnel": True,
-    "account_base": "",
+    # 账号中心地址：所有端登录后从这里拿设备列表
+    "account_base": "https://xiaolongmusic.xlcreation.cn",
     "account_token": "",
     "device_name": "",
 }
@@ -187,6 +191,77 @@ def load_config():
     if isinstance(raw, dict):
         cfg.update(raw)
     return cfg
+
+
+# ---------- 账号中心登录态互认（手机/手表只登录 GitHub，不填口令） ----------
+_CENTER_IDENTITY_CACHE = {}
+_CENTER_IDENTITY_LOCK = threading.RLock()
+_TRUST_CENTER_CACHE = {"at": 0.0, "value": True, "base": "", "base_at": 0.0}
+
+
+def trust_account_center():
+    """是否信任账号中心的 GitHub 登录态（30 秒缓存，避免每个请求都读配置）。"""
+    now = time.time()
+    if _TRUST_CENTER_CACHE["at"] > now:
+        return _TRUST_CENTER_CACHE["value"]
+    try:
+        value = bool(load_config().get("trust_account_center", True))
+    except Exception:
+        value = True
+    _TRUST_CENTER_CACHE["at"] = now + 30
+    _TRUST_CENTER_CACHE["value"] = value
+    return value
+
+
+def center_base_cached():
+    """账号中心地址（60 秒缓存）。"""
+    now = time.time()
+    if _TRUST_CENTER_CACHE["base_at"] > now and _TRUST_CENTER_CACHE["base"]:
+        return _TRUST_CENTER_CACHE["base"]
+    try:
+        base = str(load_config().get("account_base") or "").strip().rstrip("/")
+    except Exception:
+        base = ""
+    base = base or "https://xiaolongmusic.xlcreation.cn"
+    _TRUST_CENTER_CACHE["base"] = base
+    _TRUST_CENTER_CACHE["base_at"] = now + 60
+    return base
+
+
+def center_identity_for(token):
+    """用账号中心核验手机端带来的 GitHub 登录态（成功缓存 5 分钟，失败 60 秒）。"""
+    token = (token or "").strip()
+    if not token:
+        return None
+    now = time.time()
+    with _CENTER_IDENTITY_LOCK:
+        hit = _CENTER_IDENTITY_CACHE.get(token)
+        if hit and hit[0] > now:
+            return hit[1]
+    ident = None
+    try:
+        resp = requests.get(center_base_cached() + "/auth/me", timeout=6,
+                            headers={"X-Auth-Token": token, "Accept": "application/json"})
+        if resp.status_code == 200:
+            data = resp.json()
+            user = data.get("user") if isinstance(data, dict) else None
+            if isinstance(user, dict) and (user.get("github_login") or user.get("login")):
+                ident = {
+                    "id": int(user.get("id") or user.get("github_id") or 0),
+                    "github_id": int(user.get("github_id") or 0),
+                    "github_login": str(user.get("github_login") or user.get("login") or ""),
+                    "email": str(user.get("email") or ""),
+                    "long_lived": True,
+                    "via": "account-center",
+                }
+    except Exception as exc:
+        LOG.debug("账号中心校验失败: %s", exc)
+    with _CENTER_IDENTITY_LOCK:
+        if len(_CENTER_IDENTITY_CACHE) > 400:
+            _CENTER_IDENTITY_CACHE.clear()
+        _CENTER_IDENTITY_CACHE[token] = (now + (300 if ident else 60), ident)
+    return ident
+
 
 
 def load_token():
@@ -1946,12 +2021,16 @@ class DeviceRegistrar(threading.Thread):
         if not account:
             return False
         device_token = str(self.config.get("account_token") or self.token or "").strip()
-        name = str(self.config.get("device_name") or "").strip() or socket.gethostname() or "我的设备"
+        custom_name = str(self.config.get("device_name") or "").strip()
+        name = custom_name or socket.gethostname() or "我的设备"
         payload = {
             "name": name,
             "base_url": url.rstrip("/"),
             "token": self.token,
             "auth_mode": "token",
+            "device_type": "macos",
+            # 用户在菜单栏里起过名字就强制沿用，不被心跳覆盖
+            "force_name": bool(custom_name),
             "public_ip": self._detect_ip(),
         }
         try:
@@ -2058,7 +2137,14 @@ class Handler(BaseHTTPRequestHandler):
         if not candidate:
             return None
         if self._oauth_enabled():
-            return auth_system.session_user(APP_DIR, candidate)
+            user = auth_system.session_user(APP_DIR, candidate)
+            if user:
+                return user
+        # 手机/手表带的是账号中心的 GitHub 登录态，本机不认识 → 让账号中心确认一次
+        if trust_account_center():
+            remote = center_identity_for(candidate)
+            if remote:
+                return remote
         if hmac.compare_digest(candidate, ACCESS_TOKEN):
             return {"id": 0, "github_id": 0, "github_login": "local", "email": "", "long_lived": True}
         return None
@@ -2189,8 +2275,33 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 tok = str(body.get("token") or self._request_token() or "")
                 mode = str(body.get("auth_mode") or ("token" if tok else "session"))
-                auth_system.register_device(APP_DIR, user["id"], name, base_url, tok, mode)
-                self._send_json({"ok": True, "device": {"name": name, "base_url": base_url.rstrip("/")}})
+                dtype = str(body.get("device_type") or "mac")
+                force = bool(body.get("force_name"))
+                did = auth_system.register_device(APP_DIR, user["id"], name, base_url, tok, mode,
+                                                  dtype, force)
+                self._send_json({"ok": True, "device": {"id": did, "name": name,
+                                                       "device_type": dtype,
+                                                       "base_url": base_url.rstrip("/")}})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if route in ("/api/devices/rename", "/api/device/rename"):
+            user = self._auth_identity()
+            if not user:
+                tok = self._request_token()
+                if tok:
+                    user = auth_system.user_by_device_token(APP_DIR, tok)
+                    if not user and tok == ACCESS_TOKEN:
+                        user = auth_system.first_user(APP_DIR)
+            if not user:
+                self._send_json({"ok": False, "need_auth": True}, 401)
+                return
+            try:
+                did = int(body.get("device_id") or 0)
+                auth_system.rename_device(APP_DIR, user["id"], did, str(body.get("name") or ""))
+                self._send_json({"ok": True, "device": {"id": did,
+                                                       "name": str(body.get("name") or "").strip()}})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             return
