@@ -812,24 +812,15 @@ final class ConsoleView: NSView {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     var view: ConsoleView!
+    var statusItem: NSStatusItem!
+    var statusLine: NSMenuItem!
+    var statusTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let rect = NSRect(x: 0, y: 0, width: 392, height: 760)
-        window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable],
-                          backing: .buffered, defer: false)
-        window.title = "潇潇乐 · Mac 控制台"
-        window.backgroundColor = BG
-        window.isReleasedWhenClosed = false
-        window.center()
-
-        view = ConsoleView(frame: rect)
-        view.wantsLayer = true
-        window.contentView = view
-
-        let bundleParent = Bundle.main.bundleURL.deletingLastPathComponent()
-        view.serverDir = bundleParent.appendingPathComponent("server").path
+        prepareServerResources()
+        setupWindow()
+        setupStatusBar()
         view.startPolling()
-
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -839,7 +830,185 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
+    private func supportDir() -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return home + "/Library/Application Support/XiaoLongMusic"
+    }
+
+    private func prepareServerResources() {
+        let fm = FileManager.default
+        let support = supportDir()
+        let serverDir = support + "/server"
+        try? fm.createDirectory(atPath: serverDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(atPath: support + "/lt-mac", withIntermediateDirectories: true)
+        guard let res = Bundle.main.resourceURL else { return }
+        let resServer = res.appendingPathComponent("server").path
+        let copyNames = ["server.py", "auth_system.py", "gui.py", "lyrics_cache.json"]
+        var serverChanged = false
+        for name in copyNames {
+            let src = resServer + "/" + name
+            let dst = serverDir + "/" + name
+            guard fm.fileExists(atPath: src) else { continue }
+            let srcData = try? Data(contentsOf: URL(fileURLWithPath: src))
+            let dstData = try? Data(contentsOf: URL(fileURLWithPath: dst))
+            if srcData != nil && srcData != dstData {
+                try? fm.removeItem(atPath: dst)
+                try? fm.copyItem(atPath: src, toPath: dst)
+                serverChanged = true
+            }
+        }
+        for name in ["config.json", "access_token.txt", ".env.example"] {
+            let src = resServer + "/" + name
+            let dst = serverDir + "/" + name
+            if fm.fileExists(atPath: src) && !fm.fileExists(atPath: dst) {
+                try? fm.copyItem(atPath: src, toPath: dst)
+            }
+        }
+        let ltDst = support + "/lt-mac"
+        if fm.fileExists(atPath: res.appendingPathComponent("lt-mac").path) &&
+            !fm.fileExists(atPath: ltDst + "/node_modules") {
+            try? fm.removeItem(atPath: ltDst)
+            try? fm.copyItem(atPath: res.appendingPathComponent("lt-mac").path, toPath: ltDst)
+        }
+        if fm.fileExists(atPath: res.appendingPathComponent("run-tunnel.sh").path) {
+            try? fm.removeItem(atPath: support + "/run-tunnel.sh")
+            try? fm.copyItem(atPath: res.appendingPathComponent("run-tunnel.sh").path, toPath: support + "/run-tunnel.sh")
+        }
+        let la = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/LaunchAgents"
+        let plist = la + "/com.wmm.ncremote.server.plist"
+        if !fm.fileExists(atPath: plist), let installer = Bundle.main.path(forResource: "install", ofType: "command") {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = [installer]
+            try? p.run()
+        } else if serverChanged {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            p.arguments = ["kickstart", "-k", "gui/\(getuid())/com.wmm.ncremote.server"]
+            try? p.run()
+        }
+        ensureServiceRunning()
+    }
+
+    private func ensureServiceRunning() {
+        let health = URL(string: "http://127.0.0.1:8000/api/health")
+        var req = URLRequest(url: health!)
+        req.timeoutInterval = 1.0
+        let sem = DispatchSemaphore(value: 0)
+        var ok = false
+        URLSession.shared.dataTask(with: req) { _, resp, _ in
+            ok = ((resp as? HTTPURLResponse)?.statusCode ?? 0) == 200
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 2)
+        guard !ok else { return }
+        for label in ["com.wmm.ncremote.server", "com.wmm.ncremote.tunnel"] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            p.arguments = ["kickstart", "-k", "gui/\(getuid())/\(label)"]
+            try? p.run()
+        }
+    }
+
+    private func setupWindow() {
+        let rect = NSRect(x: 0, y: 0, width: 392, height: 760)
+        window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable],
+                          backing: .buffered, defer: false)
+        window.title = "潇潇乐 · Mac 控制台"
+        window.backgroundColor = BG
+        window.isReleasedWhenClosed = false
+        window.center()
+        view = ConsoleView(frame: rect)
+        view.wantsLayer = true
+        window.contentView = view
+        view.serverDir = supportDir() + "/server"
+    }
+
+    private func setupStatusBar() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            if let image = NSImage(systemSymbolName: "music.note.list", accessibilityDescription: "潇潇乐") {
+                image.isTemplate = true
+                button.image = image
+                button.imagePosition = .imageOnly
+            } else {
+                button.title = "潇"
+            }
+            button.toolTip = "潇潇乐"
+        }
+        let menu = NSMenu()
+        statusLine = NSMenuItem(title: "正在检查服务…", action: nil, keyEquivalent: "")
+        statusLine.isEnabled = false
+        menu.addItem(statusLine)
+        menu.addItem(.separator())
+        menu.addItem(makeItem("显示控制台", #selector(showConsole), "o"))
+        menu.addItem(.separator())
+        menu.addItem(makeItem("播放 / 暂停", #selector(playPause)))
+        menu.addItem(makeItem("上一首", #selector(prevTrack)))
+        menu.addItem(makeItem("下一首", #selector(nextTrack)))
+        menu.addItem(.separator())
+        menu.addItem(makeItem("复制公网地址", #selector(copyPublicURL)))
+        menu.addItem(makeItem("打开手机端页面", #selector(openPublicURL)))
+        menu.addItem(.separator())
+        menu.addItem(makeItem("重启本机服务", #selector(restartService)))
+        menu.addItem(makeItem("退出潇潇乐", #selector(quitApp), "q"))
+        statusItem.menu = menu
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.refreshStatusBar()
+        }
+        refreshStatusBar()
+    }
+
+    private func makeItem(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    private func refreshStatusBar() {
+        guard let statusLine = statusLine, let view = view else { return }
+        let s = view.state
+        if s.song.isEmpty {
+            statusLine.title = s.error.isEmpty ? "还没有在播放" : "服务未连接"
+        } else {
+            let icon = s.playing ? "▶" : "⏸"
+            statusLine.title = "\(icon) \(clipText(s.song, 18))"
+        }
+        statusItem.button?.toolTip = s.song.isEmpty ? "潇潇乐" : "潇潇乐 · \(s.song)"
+    }
+
+    @objc private func showConsole() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func playPause() { view.doAction("play"); refreshStatusBar() }
+    @objc private func prevTrack() { view.doAction("prev") }
+    @objc private func nextTrack() { view.doAction("next") }
+    @objc private func copyPublicURL() {
+        let url = view.publicURL()
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(url, forType: .string)
+        view.show("公网地址已复制")
+    }
+    @objc private func openPublicURL() { view.doAction("open") }
+    @objc private func restartService() {
+        for label in ["com.wmm.ncremote.server", "com.wmm.ncremote.tunnel"] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            p.arguments = ["kickstart", "-k", "gui/\(getuid())/\(label)"]
+            try? p.run()
+        }
+        view.show("正在重启本机服务…")
+    }
+    @objc private func quitApp() { NSApp.terminate(nil) }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return false }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showConsole() }
+        return true
+    }
 }
 
 let app = NSApplication.shared
