@@ -1,22 +1,15 @@
 {
-  "port": 8000,
-  "host": "0.0.0.0",
-  "public": false,
-  "auto_restart_debug": false,
-  "tunnel_prefer": "none",
-  "public_url": "",
-  "devices": [
-    {
-      "name": "Windows 电脑",
-      "base_url": "https://wmm.tail3a9e2d.ts.net",
-      "token": "GjDZ_jJpvP-S",
-      "auth_mode": "token"
-    },
-    {
-      "name": "Mac 电脑",
-      "base_url": "https://wmm2233-mac-2026.loca.lt",
-      "token": "",
-      "auth_mode": "session"
-    }
-  ]
+  "port" : 8000,
+  "public" : false,
+  "netease_glfriend" : true,
+  "device_name" : "Mac 电脑",
+  "cache_limit" : 600,
+  "tunnel_prefer" : "auto",
+  "auto_restart_debug" : true,
+  "host" : "0.0.0.0",
+  "public_url" : "",
+  "trust_account_center" : true,
+  "account_token" : "",
+  "auto_tunnel" : true,
+  "account_base" : "https:\/\/xiaolongmusic.xlcreation.cn"
 }

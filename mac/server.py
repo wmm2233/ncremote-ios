@@ -40,7 +40,7 @@ except Exception:
     pass
 
 APP_NAME = "网易云音乐 · 手机遥控"
-APP_VERSION = "0.1beta"
+APP_VERSION = "0.2.5beta"
 DEBUG_PORT = 9222
 DEFAULT_DEBUG_PORTS = (9222, 9223, 9229, 9333)
 DEFAULT_PORT = 8000
@@ -90,6 +90,7 @@ DEFAULT_CONFIG = {
     "github_allowed_ids": "",
     # 自动检测公网地址并上报到账号中心（Windows/其他电脑无需手动填地址）
     "auto_tunnel": True,
+    "upload_public_ip": True,
     # 账号中心地址：所有端登录后从这里拿设备列表
     "account_base": "https://xiaolongmusic.xlcreation.cn",
     "account_token": "",
@@ -741,14 +742,31 @@ class VolumePoller(threading.Thread):
 
 
 # ==================== 网易云调试端口 ====================
+# 端口发现要扫进程和监听端口，单次要 1~3 秒；缓存 60 秒，失败时主动清缓存重发现。
+_CDP_BASE_CACHE = {"at": 0.0, "base": ""}
+
+
+def reset_cdp_base_cache():
+    _CDP_BASE_CACHE["at"] = 0.0
+    _CDP_BASE_CACHE["base"] = ""
+
+
 def cdp_http_base():
     """当前真实 CDP 地址；发现失败时退回默认 9222，保持旧行为。"""
+    now = time.time()
+    cached = _CDP_BASE_CACHE["base"]
+    if cached and _CDP_BASE_CACHE["at"] > now:
+        return cached
+    value = f"http://127.0.0.1:{DEBUG_PORT}"
     if CDP_DISCOVERY:
         try:
-            return cdp_base()
+            value = cdp_base()
         except Exception:
             pass
-    return f"http://127.0.0.1:{DEBUG_PORT}"
+    if value:
+        _CDP_BASE_CACHE["base"] = value
+        _CDP_BASE_CACHE["at"] = now + 60
+    return value
 
 
 def debug_port_open(port=None):
@@ -786,10 +804,21 @@ def free_debug_port():
     return DEBUG_PORT
 
 
+NETEASE_PROC_HINTS = ("cloudmusic", "neteaseMusic", "NeteaseMusic")
+# GLFriend v1.02 用的就是这两个 Chromium 参数：强制走 OpenGL/ANGLE，绕开 AMD 核显崩溃
+GLFRIEND_ARGS = ["--enable-angle-features=disableBlendFuncExtended", "--use-angle=global"]
+NETEASE_MAC_APP = "/Applications/NeteaseMusic.app"
+
+
+def _is_netease_proc(name):
+    low = (name or "").lower()
+    return any(hint.lower() in low for hint in NETEASE_PROC_HINTS)
+
+
 def netease_running():
     for proc in psutil.process_iter(["name"]):
         try:
-            if "cloudmusic" in (proc.info.get("name") or "").lower():
+            if _is_netease_proc(proc.info.get("name")):
                 return True
         except Exception:
             continue
@@ -797,9 +826,11 @@ def netease_running():
 
 
 def find_netease_exe():
+    if sys.platform == "darwin":
+        return NETEASE_MAC_APP if os.path.exists(NETEASE_MAC_APP) else None
     for proc in psutil.process_iter(["name", "exe"]):
         try:
-            if "cloudmusic" in (proc.info.get("name") or "").lower() and proc.info.get("exe"):
+            if _is_netease_proc(proc.info.get("name")) and proc.info.get("exe"):
                 return proc.info["exe"]
         except Exception:
             continue
@@ -809,11 +840,10 @@ def find_netease_exe():
     return None
 
 
-def restart_netease_debug():
-    exe = find_netease_exe()
+def _kill_netease():
     for proc in psutil.process_iter(["name"]):
         try:
-            if "cloudmusic" in (proc.info.get("name") or "").lower():
+            if _is_netease_proc(proc.info.get("name")):
                 proc.terminate()
         except Exception:
             pass
@@ -822,22 +852,50 @@ def restart_netease_debug():
         time.sleep(0.2)
     for proc in psutil.process_iter(["name"]):
         try:
-            if "cloudmusic" in (proc.info.get("name") or "").lower():
+            if _is_netease_proc(proc.info.get("name")):
                 proc.kill()
         except Exception:
             pass
+
+
+def glfriend_enabled():
+    """是否给网易云加上 GLFriend 的 OpenGL/ANGLE 参数（默认关闭，由控制台开关控制）。"""
+    try:
+        with open(os.path.join(APP_DIR, "config.json"), "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        return bool(cfg.get("netease_glfriend"))
+    except Exception:
+        return False
+
+
+def launch_netease_mac(port):
+    """macOS：启动网易云并打开调试端口；netease_glfriend 打开时才附加 GLFriend 参数。"""
+    args = ["--remote-debugging-port=%d" % port]
+    if glfriend_enabled():
+        args += GLFRIEND_ARGS
+        LOG.info("网易云启动参数包含 GLFriend(OpenGL)")
+    subprocess.Popen(["/usr/bin/open", "-n", "-a", NETEASE_MAC_APP, "--args"] + args)
+
+
+def restart_netease_debug():
+    exe = find_netease_exe()
+    _kill_netease()
     time.sleep(1.0)
     if not exe:
         LOG.error("找不到网易云可执行文件")
         return False
     port = free_debug_port()
     try:
-        subprocess.Popen([exe, f"--remote-debugging-port={port}"], cwd=os.path.dirname(exe))
-        LOG.info("网易云已用调试端口 %s 启动", port)
+        if sys.platform == "darwin":
+            launch_netease_mac(port)
+            LOG.info("网易云已用 GLFriend(OpenGL) 参数 + 调试端口 %s 启动", port)
+        else:
+            subprocess.Popen([exe, f"--remote-debugging-port={port}"], cwd=os.path.dirname(exe))
+            LOG.info("网易云已用调试端口 %s 启动", port)
     except Exception as exc:
         LOG.error("启动网易云失败: %s", exc)
         return False
-    deadline = time.time() + 15
+    deadline = time.time() + 25
     while time.time() < deadline:
         if debug_port_open(port):
             LOG.info("网易云已进入调试模式（端口 %s）", port)
@@ -862,9 +920,14 @@ CDP_READ_JS = r"""
     var slider = document.querySelector(".StyledSliderContainer_smigcsb input[type='range']")
               || document.querySelector("[class*='SliderContainer'] input[type='range']")
               || document.querySelector("input[type='range']");
+    function clean(t) {
+        return (t || "").replace(/\s*VIP\s*$/i, "").replace(/^歌手：/, "")
+                        .replace(/^专辑：.*$/, "").trim();
+    }
+    var foot = document.querySelector("footer");
     var titleEl = pick([".main-title", ".track-title", "[class*='TrackTitle']",
                         "[class*='songTitle']", "[class*='SongTitle']"]);
-    var artistEl = pick(["[class*='Names_']", ".artist", "[class*='artist']"]);
+    var artistEl = pick(["footer .author", "[class*='Names_']", ".artist", "[class*='artist']"]);
     var visible = false;
     var pauses = document.querySelectorAll(".cmd-icon-pause");
     for (var pi = 0; pi < pauses.length; pi++) {
@@ -905,8 +968,8 @@ CDP_READ_JS = r"""
         val: slider ? parseFloat(slider.value) : null,
         max: slider ? parseFloat(slider.max) : null,
         text: tEl ? tEl.innerText.trim() : "",
-        song: titleEl ? titleEl.innerText.trim() : "",
-        artist: artistEl ? artistEl.innerText.trim() : "",
+        song: clean(titleEl ? titleEl.innerText.trim() : ""),
+        artist: clean(artistEl ? artistEl.innerText.trim() : ""),
         playing: visible,
         liked: !!likedEl,
         cover: coverUrl
@@ -1071,13 +1134,28 @@ UI_PLAY_ALL_JS = r"""
 """
 
 
+def _cdp_pages(base):
+    with urllib.request.urlopen(base + "/json", timeout=2) as resp:
+        return json.loads(resp.read().decode("utf-8", "ignore"))
+
+
 class CDPSession:
     """一次性 CDP 会话：开一个独立 WebSocket，用完即关，避免与主线程抢连接。"""
 
     def __enter__(self):
-        with urllib.request.urlopen(cdp_http_base() + "/json", timeout=2) as resp:
-            pages = json.loads(resp.read().decode("utf-8", "ignore"))
-        cands = [p for p in pages if isinstance(p, dict) and p.get("webSocketDebuggerUrl")]
+        pages = None
+        for attempt in (0, 1):
+            base = cdp_http_base()
+            try:
+                pages = _cdp_pages(base)
+                break
+            except Exception:
+                if attempt == 0:
+                    # 缓存里的端口可能已经失效（网易云重开/换端口），清缓存再试一次
+                    reset_cdp_base_cache()
+                else:
+                    raise
+        cands = [p for p in (pages or []) if isinstance(p, dict) and p.get("webSocketDebuggerUrl")]
         if not cands:
             raise RuntimeError("没有可用的调试目标")
         preferred = [p for p in cands
@@ -1313,19 +1391,24 @@ NAV_FOR_PLAYLIST = {"liked": "left_nav_myFavoriteMusic",
                     "daily": "left_nav_recommend"}
 
 
+def _open_playlist_with(sess, key):
+    """在已开好的 CDP 连接上切页，避免再开一条连接（一次读歌单只连一次）。"""
+    sess.eval(UI_CLICK_ID_JS % json.dumps(NAV_FOR_PLAYLIST[key]))
+    time.sleep(1.9)
+    if key == "daily":
+        ok = bool(sess.eval(JS_OPEN_DAILY_CARD))
+        time.sleep(2.4)
+        return ok
+    return True
+
+
 def ui_open_playlist(key):
     """把客户端界面切到对应歌单页。daily 需要再点一次“每日推荐”卡片。"""
     key = str(key or "daily").strip().lower()
     if key not in NAV_FOR_PLAYLIST:
         key = "daily"
     with CDPSession() as sess:
-        sess.eval(UI_CLICK_ID_JS % json.dumps(NAV_FOR_PLAYLIST[key]))
-        time.sleep(1.9)
-        if key == "daily":
-            ok = bool(sess.eval(JS_OPEN_DAILY_CARD))
-            time.sleep(2.4)
-            return ok
-    return True
+        return _open_playlist_with(sess, key)
 
 
 def _read_rows_once(sess):
@@ -1335,17 +1418,81 @@ def _read_rows_once(sess):
         return []
 
 
-def ui_read_tracks(key, wait=7.0):
-    ui_open_playlist(key)
+# ---------- 歌单读取缓存：5 分钟内重复打开直接返回，?refresh=1 强制刷新 ----------
+TRACKS_TTL = 300
+TRACKS_CACHE = {}
+TRACKS_LOCKS = {}
+TRACKS_LOCK = threading.RLock()
+PLAYLIST_PAGE_STATE = {"key": "", "at": 0.0}
+
+
+def _tracks_cache_get(key):
+    now = time.time()
+    with TRACKS_LOCK:
+        hit = TRACKS_CACHE.get(key)
+    if not hit:
+        return None
+    if hit[0] <= now:
+        return None
+    return hit[1], now - (hit[0] - TRACKS_TTL)
+
+
+def _tracks_cache_put(key, rows):
+    if not rows:
+        return
+    with TRACKS_LOCK:
+        TRACKS_CACHE[key] = (time.time() + TRACKS_TTL, rows)
+
+
+def _poll_tracks(sess, seconds):
     rows = []
-    with CDPSession() as sess:
-        deadline = time.time() + wait
-        while time.time() < deadline:
-            time.sleep(0.45)
-            rows = _read_rows_once(sess)
-            if len(rows) >= 5:
-                break
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        time.sleep(0.35)
+        rows = _read_rows_once(sess)
+        if len(rows) >= 5:
+            break
     return rows
+
+
+def ui_read_tracks(key, wait=7.0, refresh=False):
+    """读歌单：走缓存，并发合并，切过一次页就 2 分钟内不再重复切。"""
+    key = str(key or "daily").strip().lower()
+    if key not in NAV_FOR_PLAYLIST:
+        key = "daily"
+    if not refresh:
+        hit = _tracks_cache_get(key)
+        if hit:
+            return hit[0]
+    with TRACKS_LOCK:
+        lock = TRACKS_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        if not refresh:
+            hit = _tracks_cache_get(key)
+            if hit:
+                return hit[0]
+        old = _tracks_cache_get(key)
+        rows = []
+        with CDPSession() as sess:
+            now = time.time()
+            need_open = not (PLAYLIST_PAGE_STATE["key"] == key and PLAYLIST_PAGE_STATE["at"] > now)
+            if need_open:
+                _open_playlist_with(sess, key)
+            rows = _poll_tracks(sess, wait if need_open else max(2.5, wait / 2))
+            if len(rows) < 5:
+                # 页面可能停在了别处（或刷新时重复点导航把列表点没了），完整重切一次
+                _open_playlist_with(sess, key)
+                more = _poll_tracks(sess, wait / 2)
+                if len(more) >= len(rows):
+                    rows = more or rows
+            if rows:
+                PLAYLIST_PAGE_STATE["key"] = key
+                PLAYLIST_PAGE_STATE["at"] = time.time() + 120
+        if not rows and old:
+            LOG.warning("刷新歌单 %s 没读到行，沿用缓存", key)
+            return old[0]
+        _tracks_cache_put(key, rows)
+        return rows
 
 
 JS_CLICK_TRACK_BY_TEXT = r"""
@@ -1910,9 +2057,30 @@ class TunnelManager(threading.Thread):
         node = shutil.which("node")
         if node:
             return node
-        for candidate in (r"C:\Program Files\nodejs\node.exe", r"C:\Program Files (x86)\nodejs\node.exe"):
+        candidates = [
+            r"C:\Program Files\nodejs\node.exe",
+            r"C:\Program Files (x86)\nodejs\node.exe",
+            "/usr/local/bin/node",
+            "/opt/homebrew/bin/node",
+            "/usr/bin/node",
+        ]
+        for candidate in candidates:
             if os.path.exists(candidate):
                 return candidate
+        return None
+
+    def _find_lt(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        rel = os.path.join("node_modules", "localtunnel", "bin", "lt.js")
+        candidates = [
+            os.path.join(TOOLS_DIR, "lt", rel),
+            os.path.join(os.path.dirname(here), "lt-mac", rel),
+            os.path.join(here, "lt-mac", rel),
+            os.path.expanduser(os.path.join("~", "Library", "Application Support", "XiaoLongMusic", "lt-mac", rel)),
+        ]
+        for candidate in candidates:
+            if os.path.exists(candidate):
+                return os.path.normpath(candidate)
         return None
 
     def _command(self):
@@ -1920,8 +2088,8 @@ class TunnelManager(threading.Thread):
         if cloudflared:
             return [cloudflared, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"], "cloudflared"
         node = self._find_node()
-        lt = os.path.join(TOOLS_DIR, "lt", "node_modules", "localtunnel", "bin", "lt.js")
-        if node and os.path.exists(lt):
+        lt = self._find_lt()
+        if node and lt:
             cmd = [node, lt, "--port", str(self.port), "--local-host", "127.0.0.1"]
             if self.subdomain and self.use_subdomain:
                 cmd += ["--subdomain", self.subdomain]
@@ -1940,16 +2108,17 @@ class TunnelManager(threading.Thread):
                 continue
             LOG.info("启动公网隧道（%s）…", kind)
             try:
-                self.proc = subprocess.Popen(
-                    cmd,
+                kwargs = dict(
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
-                    creationflags=CREATE_NO_WINDOW,
                 )
+                if os.name == "nt":
+                    kwargs["creationflags"] = CREATE_NO_WINDOW
+                self.proc = subprocess.Popen(cmd, **kwargs)
             except Exception as exc:
                 LOG.error("隧道启动失败: %s", exc)
                 self.proc = None
@@ -2020,7 +2189,18 @@ class DeviceRegistrar(threading.Thread):
         account = str(self.config.get("account_base") or "").strip().rstrip("/")
         if not account:
             return False
-        device_token = str(self.config.get("account_token") or self.token or "").strip()
+        device_token = str(self.config.get("account_token") or "").strip()
+        if not device_token:
+            # 控制台里 GitHub 登录成功后会把 session 写在服务目录，优先用它上报设备
+            sess_file = os.path.join(APP_DIR, "console_session.txt")
+            try:
+                if os.path.exists(sess_file):
+                    with open(sess_file, encoding="utf-8") as fh:
+                        device_token = fh.read().strip()
+            except Exception:
+                device_token = ""
+        if not device_token:
+            device_token = str(self.token or "").strip()
         custom_name = str(self.config.get("device_name") or "").strip()
         name = custom_name or socket.gethostname() or "我的设备"
         payload = {
@@ -2048,8 +2228,19 @@ class DeviceRegistrar(threading.Thread):
 
     def run(self):
         while self.running:
+            # 每次循环重新读取开关：控制台修改 config.json 后立即生效
+            try:
+                with open(os.path.join(APP_DIR, "config.json"), encoding="utf-8") as fh:
+                    cfg_now = json.load(fh)
+                self.config["upload_public_ip"] = cfg_now.get("upload_public_ip", True)
+            except Exception:
+                pass
             with STATE_LOCK:
                 url = str(state.get("public_url") or "").strip()
+            if not bool(self.config.get("upload_public_ip", True)):
+                self.last_url = ""
+                time.sleep(15)
+                continue
             if not url:
                 # 自动检测：没有固定隧道时可临时探测公网 IP + 本机端口（仅供日志提示）
                 ip = self._detect_ip()
@@ -2532,13 +2723,18 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 502)
         elif route == "/api/playlist/tracks":
-            key = (parse_qs(parsed.query).get("key") or ["daily"])[0].strip().lower()
+            qs = parse_qs(parsed.query)
+            key = (qs.get("key") or ["daily"])[0].strip().lower()
+            refresh = (qs.get("refresh") or ["0"])[0].strip() in ("1", "true", "yes")
             if key not in NAV_FOR_PLAYLIST:
                 self._send_json({"ok": False, "error": "key 只能是 daily / liked / radar"}, 400)
                 return
             try:
-                items = ui_read_tracks(key)
-                self._send_json({"ok": True, "key": key, "count": len(items), "items": items})
+                pre = _tracks_cache_get(key)
+                items = ui_read_tracks(key, refresh=refresh)
+                age = 0 if refresh or not pre else int(max(0, pre[1]))
+                self._send_json({"ok": True, "key": key, "count": len(items), "items": items,
+                                 "cached": bool(pre) and not refresh, "age": age})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 502)
         elif route == "/api/mode":
@@ -2861,6 +3057,15 @@ def main():
     lyrics_store = LyricsStore(NeteaseAPI(), limit=int(config.get("cache_limit") or 600))
     cdp_controller = CDPController(config)
     cdp_controller.start()
+
+    def _warm_cdp_base():
+        # 后台预热一次调试端口发现，第一次读歌单就不用再等 2~3 秒
+        try:
+            cdp_http_base()
+        except Exception:
+            pass
+
+    threading.Thread(target=_warm_cdp_base, name="cdp-warmup", daemon=True).start()
     smtc_thread = SMTCThread()
     smtc_thread.start()
 
